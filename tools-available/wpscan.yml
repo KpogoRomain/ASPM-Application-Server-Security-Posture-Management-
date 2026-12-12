@@ -1,0 +1,33 @@
+# ASPM tool manifest - WPScan (WordPress, PREPROD)
+# NOTE: needs a (free) API token, otherwise no vulnerability data .
+name: wpscan
+manifest_version: 1
+cadence: 7d                    # default interval; config/aspm.yml cadence_defaults overrides it
+image: "wpscanteam/wpscan:v4.1.0"
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 5]            # 0 = clean, 5 = vulnerabilities found; anything else is an error
+env: [WPSCAN_API_TOKEN]
+profiles:
+  standard:
+    applies_to: preprod_url
+    env: preprod
+    requires_tags: ["type:wordpress"]
+    steps:
+      - name: scan
+        args: [--url, "{{target}}", --format, json,
+               --output, /out/wpscan.json,
+               --api-token, "{{secret.WPSCAN_API_TOKEN}}",
+               --enumerate, "vp,vt,cb,dbe,u",
+               --detection-mode, mixed, --random-user-agent,
+               --request-timeout, "{{opts.wpscan.request_timeout|30}}",
+               --connect-timeout, "10",
+               --max-threads, "{{opts.wpscan.max_threads|5}}",
+               # optional per asset: wpscan: {throttle_ms: 300}. NOTE: any throttle makes WPScan use a
+               # single thread (much slower). Unset = no throttle (dropped with its flag).
+               --throttle, "{{opts.wpscan.throttle_ms}}"]
+    outputs:
+      - {file: wpscan.json, sink: defectdojo,
+         dojo_scan_type: "Wpscan", test_title: "{{target}}",
+         # exit code 0 is not enough: an aborted scan or a missing/invalid API token must FAIL
+         fail_if_json_keys: [scan_aborted, vuln_api.error]}

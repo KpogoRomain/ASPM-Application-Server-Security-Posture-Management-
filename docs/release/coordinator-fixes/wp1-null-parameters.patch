@@ -1,0 +1,24 @@
+--- a/backend/aspm_api/commands/registry.py
++++ backend/aspm_api/commands/registry.py	2026-12-09 11:10:23.041760671 +0000
+@@ -96,7 +96,7 @@
+         if name not in known:
+             problems.append({"field": f"parameters.{name}", "reason": "unknown parameter"})
+     for p in spec.params:
+-        if p.name not in raw or raw[p.name] is None:
++        if p.name not in raw:           # an explicit null is NOT 'absent': it is a wrong value and is refused below
+             if p.required:
+                 problems.append({"field": f"parameters.{p.name}", "reason": "required"})
+             continue
+--- a/backend/aspm_api/tests/test_commands_registry.py
++++ backend/aspm_api/tests/test_commands_registry.py	2026-12-09 11:11:10.237897131 +0000
+@@ -109,7 +109,9 @@
+ def test_unknown_missing_and_null_parameters():
+     assert bad("doctor.run", {"verbose": True})[0] == {"field": "parameters.verbose", "reason": "unknown parameter"}
+     assert {"field": "parameters.severity", "reason": "required"} in bad("enrich.explain", {})
+-    assert validate_params(REGISTRY["enrich.explain"], {"severity": "low", "weight": None}, TODAY) == {"severity": "low"}
++    # an explicit null is a wrong value, not an absent one (contract 1.2.5: strict typing)
++    assert bad("enrich.explain", {"severity": "low", "weight": None})[0]["field"] == "parameters.weight"
++    assert validate_params(REGISTRY["enrich.explain"], {"severity": "low"}, TODAY) == {"severity": "low"}
+     assert validate_params(REGISTRY["doctor.run"], None, TODAY) == {}
+     with pytest.raises(ApiError):
+         validate_params(REGISTRY["doctor.run"], ["not", "an", "object"], TODAY)

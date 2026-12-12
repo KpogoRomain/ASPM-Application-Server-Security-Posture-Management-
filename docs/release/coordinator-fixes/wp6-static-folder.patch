@@ -1,0 +1,35 @@
+--- a/deploy/proxy/Caddyfile
++++ b/deploy/proxy/Caddyfile
+@@ -80,8 +80,9 @@
+ 		respond 404
+ 	}
+ 
+-	# SPA: hashed build assets are cached for a year, everything else revalidates; unknown paths fall back to index.html.
+-	handle /assets/* {
++	# SPA: hashed build files live in /static/ (the app owns /assets and /assets/<name> as pages); they are cached for a year,
++	# everything else revalidates; unknown paths fall back to index.html.
++	handle /static/* {
+ 		root * /srv/spa
+ 		header Cache-Control "public, max-age=31536000, immutable"
+ 		encode zstd gzip
+--- a/e2e/ops/test_proxy_config.py
++++ b/e2e/ops/test_proxy_config.py
+@@ -50,10 +50,10 @@
+ 
+ def test_spa_routes_cache_assets_forever_and_revalidate_everything_else():
+     t = CADDY.read_text()
+-    assets = block(t, "handle /assets/*")
++    assets = block(t, "handle /static/*")
+     spa = t[t.rindex("\thandle {"):]
+     assert "immutable" in assets and "no-cache" in spa and "try_files {path} /index.html" in spa
+-    assert "/assets/*" in t
++    assert "/static/*" in t
+ 
+ 
+ def test_security_headers_present():
+@@ -100,4 +100,4 @@
+ def test_the_development_mock_service_worker_is_never_served():
+     t = CADDY.read_text()
+     assert "respond 404" in block(t, "handle /mockServiceWorker.js")
+-    assert t.index("handle /mockServiceWorker.js") < t.index("handle /assets/*"), "it must come before the SPA fallback"
++    assert t.index("handle /mockServiceWorker.js") < t.index("handle /static/*"), "it must come before the SPA fallback"

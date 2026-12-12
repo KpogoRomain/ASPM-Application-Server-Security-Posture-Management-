@@ -1,0 +1,23 @@
+{
+  "vulnId": "GHSA-rvg8-pwq2-xj7q",
+  "source": "GITHUB",
+  "title": "Out-of-bounds Read in base64url",
+  "description": "Versions of base64url before 3.0.0 are vulnerable to out-of-bounds reads because uninitialized Buffers are allocated when a number is passed as input on Node.js 4.x and below.",
+  "severity": "MEDIUM",
+  "recommendation": "Upgrade base64url to version 3.0.0 or later.",
+  "component": {
+    "name": "base64url",
+    "version": "0.0.6",
+    "classifier": "LIBRARY",
+    "purl": "pkg:npm/base64url@0.0.6"
+  },
+  "project": {
+    "name": "demo-webapp/bkimminich/juice-shop",
+    "version": "latest",
+    "classifier": "CONTAINER"
+  },
+  "metrics": {
+    "vulnerabilities": 1,
+    "medium": 1
+  }
+}

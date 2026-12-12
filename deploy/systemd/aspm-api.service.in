@@ -1,0 +1,66 @@
+# ASPM web console API as a systemd service (systemd mode: the daemon also runs on the host).
+# Do not edit by hand: `deploy/bin/aspm-web render-units` fills the @...@ values from your .env and web.env.
+#
+# It runs as the SAME user as the orchestrator daemon (aspm.service). That is what lets it write scan requests to
+# state.db without any extra privilege. It runs WITHOUT capabilities, WITHOUT the docker group and with the Docker
+# socket and the orchestrator's secrets/ folder hidden from it.
+[Unit]
+Description=ASPM web console API (control plane only, never runs scans)
+After=network-online.target docker.service aspm.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@PROJECT@
+# read by systemd as root before privileges are dropped, so the file may stay owned by root, mode 600
+EnvironmentFile=@PROJECT@/deploy/web-secrets/api.env
+Environment=PATH=@PROJECT@/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=ASPM_API_HOST=127.0.0.1
+Environment=ASPM_API_PORT_INTERNAL=@API_PORT@
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=HOME=/tmp
+# wait for the identity database container (started by Docker, restart: unless-stopped), up to one minute
+ExecStartPre=/bin/bash -c 'for i in $(seq 1 30); do (exec 3<>/dev/tcp/127.0.0.1/@DB_PORT@) 2>/dev/null && exit 0; sleep 2; done; echo "identity database not reachable on 127.0.0.1:@DB_PORT@" >&2; exit 1'
+# refuses to start on unsafe configuration (names the problem, never prints a value), then execs uvicorn
+ExecStart=@PROJECT@/deploy/api/entrypoint.sh serve
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+# ---- sandbox ----
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@DATA_DIR@
+# the Docker socket (root-equivalent) and the orchestrator's credentials are not for the web-facing process
+InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock -@PROJECT@/secrets
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+MemoryMax=@API_MEM@
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

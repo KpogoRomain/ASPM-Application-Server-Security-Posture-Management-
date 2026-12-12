@@ -1,0 +1,7 @@
+# Greenbone/GVM support: the official Greenbone compose project lives in ./greenbone (downloaded by
+# setup.sh) and is started ON DEMAND by the orchestrator. The orchestrator needs that folder at the
+# same absolute path (it runs `docker compose -f <folder>/docker-compose.yml up/down`) and the gvmd socket.
+services:
+  orchestrator:
+    volumes:
+      - ${ASPM_HOME:?run ./setup.sh first}/greenbone:${ASPM_HOME}/greenbone

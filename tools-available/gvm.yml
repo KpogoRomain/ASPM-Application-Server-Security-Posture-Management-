@@ -1,0 +1,27 @@
+# ASPM tool manifest - GVM/OpenVAS, runs ON DEMAND on the main VM (decision D15)
+# Implemented in aspm/runner_gmp.py + aspm/gvm_client.py (python-gvm). Install guide: deploy/greenbone/README.md
+# Needs config/aspm.yml `gvm:` block and GVM_USER / GVM_PASS. gmp.* names must exist on your GVM (diagnostics/gvm_probe.py).
+name: gvm
+manifest_version: 1
+cadence: 14d                    # default interval; config/aspm.yml cadence_defaults overrides it
+runner: gmp
+stack:
+  compose_project: greenbone
+  lifecycle: on_demand            # compose up before job, down after (always)
+  readiness: feed_sync_complete
+limits: {timeout: 6h}
+window: "00:00-06:00"             # scheduler timezone
+profiles:
+  full_and_fast:
+    applies_to: hosts
+    env: prod
+    foreach: false                # all hosts of the asset in one target
+    gmp:                          # names are version-dependent: verify with gvm-cli
+      scan_config: "Full and fast"
+      port_list: "All IANA assigned TCP"
+      alive_test: "Consider Alive"
+      report_format: xml
+      cleanup: delete_task_and_target
+    outputs:
+      - {file: gvm.xml, sink: defectdojo,
+         dojo_scan_type: "OpenVAS Parser", test_title: "{{asset.name}}"}

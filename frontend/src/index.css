@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+/* Dark-first: dark is the only theme in step A. */
+@theme {
+  --color-background: #0b0f17;
+  --color-foreground: #e6eaf2;
+  --color-card: #121826;
+  --color-muted: #1d2536;
+  --color-muted-foreground: #a3aec2;
+  --color-border: #35415a;
+  --color-primary: #7cb0ff;
+  --color-primary-foreground: #08111f;
+  --color-danger: #ff9a9a;
+  --color-warning: #f5c451;
+  --color-success: #7ddc9a;
+}
+
+:root { color-scheme: dark; }
+body { background: var(--color-background); color: var(--color-foreground); }
+:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+/* Respect the "reduce motion" setting: no animation or smooth scrolling. */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

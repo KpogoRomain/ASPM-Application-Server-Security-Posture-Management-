@@ -1,0 +1,3 @@
+# Real certificate from Let's Encrypt. Needs a public DNS name for ASPM_WEB_HOSTNAME that points to this machine,
+# and ports 80 and 443 reachable from the internet. ASPM_ACME_EMAIL is required in this mode.
+tls {$ASPM_ACME_EMAIL}

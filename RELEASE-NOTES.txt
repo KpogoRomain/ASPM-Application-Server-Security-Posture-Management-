@@ -1,0 +1,32 @@
+ASPM web console, release candidate 1 (coordinator), 2026-12-12
+===============================================================
+What this tree is: the existing ASPM orchestrator (CLI, daemon) PLUS the web console: API (backend/), web app (frontend/), contracts (contracts/),
+deployment (compose/, deploy/, docs/ops/) and end-to-end tests (e2e/).
+Contract version: 1.2.6 (contracts/CHANGELOG.md).  Pinned Python packages: backend/requirements.lock.txt.  Pinned web packages: frontend/package-lock.json.
+
+Coordinator fixes already applied in this tree (also kept as patches in docs/release/coordinator-fixes/ for the package owners):
+  1. frontend/vite.config.ts + scripts/check-dist.mjs, deploy/proxy/Caddyfile, e2e/ops/test_proxy_config.py:
+     built web files are served from /static/ (the app owns the pages /assets and /assets/<name>; before, reloading an asset page returned 404).
+  2. backend/aspm_api/commands/registry.py + its test: an explicit null command parameter is refused (422), as the contract requires.
+
+Verification done on this tree (sandbox, Python 3.12, Node 20): orchestrator 482 tests; backend WP1 472, WP3 802 (SQLite + PostgreSQL 16), WP4 321, WP5 153;
+contract tests 24; strict conformance 68 of 68 routes implemented and documented; frontend typecheck clean, 148 tests, build + dist guard OK; WP6 operations
+tests pass (22 need docker compose); the end-to-end suite ran against the real stack (Caddy 2.9.1 + API + built app): 17 passed, 4 skipped (scan steps).
+NOT verified here: a real scan through the daemon and Docker; live DefectDojo / Dependency-Track / Wazuh (run `aspm-web smoke` and WP4's selfcheck on the VM);
+the first real asset write with the Maintainer token; docker compose parts; sizing on VM-1 (needs `aspm-web stats`).
+
+Start here: docs/ops/RUNBOOK.md (install, first start and setup token, upgrade, rollback, backup and restore, incidents) and docs/ops/env.md.
+
+How to run the checks (each suite in its OWN pytest command: two folders have a file named conftest.py and cannot be collected together)
+  pip install -r backend/requirements.lock.txt && pip install --no-deps -e . -e backend
+  export ASPM_CONFIG=$PWD/tests/aspm.test.yml
+  python -m pytest -q tests                                            # orchestrator
+  (cd backend && python -m pytest -q aspm_api/tests)                    # API (WP1)
+  (cd backend && python -m pytest -q aspm_api/scans)                    # scans (WP5)
+  (cd backend && python -m pytest -q aspm_api/adapters)                 # integrations (WP4)
+  (cd backend && python -m pytest -q aspm_api/identity/tests)           # identity (WP3); set ASPM_TEST_POSTGRES_URL to include PostgreSQL
+  python -m pytest -q contracts/tests                                   # contract, events, login and administration flows
+  python contracts/check_conformance.py --app --strict                  # every documented route exists
+  python -m pytest -q e2e/ops                                           # deployment checks (some need docker compose)
+  (cd frontend && npm ci && npm run typecheck && npx vitest run && npx vite build && npm run check:dist)
+Acceptance on the VM: deploy/bin/aspm-web smoke, WP4's `python -m aspm_api.adapters.selfcheck`, then e2e/flow with ASPM_E2E_* (docs/ops/RUNBOOK.md section 9).

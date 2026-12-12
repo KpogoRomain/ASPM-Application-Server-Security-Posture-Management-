@@ -1,0 +1,6 @@
+# Added by deploy/bin/aspm-web ONLY in systemd mode (ASPM_WEB_MODE=systemd): the API then runs on the host as a systemd unit
+# and reaches the identity database through this loopback port. Never reachable from other machines.
+services:
+  identity-db:
+    ports:
+      - "127.0.0.1:${ASPM_IDENTITY_DB_PORT:-5433}:5432"

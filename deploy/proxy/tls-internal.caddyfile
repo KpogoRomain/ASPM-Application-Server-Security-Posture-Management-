@@ -1,0 +1,3 @@
+# Self-signed: Caddy runs a private local CA and signs the certificate for ASPM_WEB_HOSTNAME.
+# Browsers warn until the CA is trusted: deploy/bin/aspm-web proxy-ca exports it.
+tls internal

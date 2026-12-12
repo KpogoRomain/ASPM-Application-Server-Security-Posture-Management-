@@ -1,0 +1,4665 @@
+openapi: 3.0.3
+info:
+  title: ASPM API
+  version: 1.2.6
+  description: Contract for the ASPM web console API. Source of truth with CONTRACTS-001 and contracts/CHANGELOG.md.
+    Every operation carries x-access and x-permission. Unlisted paths do not exist. This file is served by no endpoint.
+servers:
+- url: /api/v1
+tags:
+- name: assets
+- name: audit
+- name: auth
+- name: commands
+- name: dashboard
+- name: dependencies
+- name: findings
+- name: integrations
+- name: monitoring
+- name: reports
+- name: roles
+- name: scans
+- name: schedules
+- name: settings
+- name: system
+- name: users
+security:
+- cookieAuth: []
+paths:
+  /assets:
+    get:
+      tags:
+      - assets
+      summary: List assets
+      operationId: get_assets
+      x-access: permission
+      x-permission: assets.read
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: q
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - active
+          - paused
+          - invalid
+      - name: type
+        in: query
+        schema:
+          type: string
+          enum:
+          - application
+          - server
+      - name: criticality
+        in: query
+        schema:
+          type: string
+      - name: sort
+        in: query
+        schema:
+          type: string
+        description: 'One field, optionally prefixed with ''-''. Allowed: name, criticality_weight, last_scan_at,
+          next_scan_at'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/Upstream'
+    post:
+      tags:
+      - assets
+      summary: Create an asset in DefectDojo
+      operationId: post_assets
+      x-access: permission
+      x-permission: assets.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /assets/sync:
+    post:
+      tags:
+      - assets
+      summary: Refresh the asset cache from DefectDojo
+      operationId: post_assets_sync
+      x-access: permission
+      x-permission: assets.manage
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CommandRun'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                additionalProperties: false
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /assets/{id}:
+    get:
+      tags:
+      - assets
+      summary: Asset details
+      operationId: get_assets_id
+      x-access: permission
+      x-permission: assets.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/Upstream'
+    patch:
+      tags:
+      - assets
+      summary: Edit an asset (targets, cadence override)
+      operationId: patch_assets_id
+      x-access: permission
+      x-permission: assets.manage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetUpdate'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /assets/{id}/findings:
+    get:
+      tags:
+      - assets
+      summary: Findings of an asset
+      operationId: get_assets_id_findings
+      x-access: permission
+      x-permission: findings.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /assets/{id}/pause:
+    post:
+      tags:
+      - assets
+      summary: Pause scanning (scan:off)
+      operationId: post_assets_id_pause
+      x-access: permission
+      x-permission: assets.manage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /assets/{id}/resume:
+    post:
+      tags:
+      - assets
+      summary: Resume scanning
+      operationId: post_assets_id_resume
+      x-access: permission
+      x-permission: assets.manage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /assets/{id}/scans:
+    get:
+      tags:
+      - assets
+      summary: Scan history of an asset
+      operationId: get_assets_id_scans
+      x-access: permission
+      x-permission: scans.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/Upstream'
+    put:
+      tags:
+      - assets
+      summary: Add or remove scan tags
+      operationId: put_assets_id_scans
+      x-access: permission
+      x-permission: assets.manage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetScanTags'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /audit:
+    get:
+      tags:
+      - audit
+      summary: Audit events (append-only; no write or delete endpoint exists)
+      operationId: get_audit
+      x-access: permission
+      x-permission: audit.read
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: actor_id
+        in: query
+        schema:
+          type: string
+      - name: action
+        in: query
+        schema:
+          type: string
+      - name: resource_type
+        in: query
+        schema:
+          type: string
+      - name: outcome
+        in: query
+        schema:
+          type: string
+          enum:
+          - success
+          - failure
+          - denied
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: sort
+        in: query
+        schema:
+          type: string
+        description: 'One field, optionally prefixed with ''-''. Allowed: occurred_at'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /auth/login:
+    post:
+      tags:
+      - auth
+      summary: 'Step 1: username and password'
+      operationId: post_auth_login
+      x-access: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      description: Wrong password, unknown user and locked account all answer UNAUTHENTICATED with the same message.
+        Creates a pre-auth session cookie.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StateDataResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      security: []
+  /auth/logout:
+    post:
+      tags:
+      - auth
+      summary: End the session
+      operationId: post_auth_logout
+      x-access: session
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /auth/me:
+    get:
+      tags:
+      - auth
+      summary: Current user and login state
+      operationId: get_auth_me
+      x-access: session
+      description: 'Anonymous: 401 UNAUTHENTICATED. Pre-auth session: 200 with state other than authenticated and
+        empty roles and permissions.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /auth/mfa/enroll/confirm:
+    post:
+      tags:
+      - auth
+      summary: Confirm enrollment; recovery codes are shown once
+      operationId: post_auth_mfa_enroll_confirm
+      x-access: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfaEnrollConfirmRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecoveryCodesResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/mfa/enroll/start:
+    post:
+      tags:
+      - auth
+      summary: Start TOTP enrollment; the secret is shown once
+      operationId: post_auth_mfa_enroll_start
+      x-access: session
+      description: 409 CONFLICT when MFA is already enrolled for this user.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfaEnrollStartResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /auth/mfa/verify:
+    post:
+      tags:
+      - auth
+      summary: 'Step 2: TOTP code or single-use recovery code'
+      operationId: post_auth_mfa_verify
+      x-access: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfaVerifyRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StateDataResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/password/change:
+    post:
+      tags:
+      - auth
+      summary: Change own password
+      operationId: post_auth_password_change
+      x-access: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChangeRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StateDataResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/sessions:
+    get:
+      tags:
+      - auth
+      summary: Own active sessions
+      operationId: get_auth_sessions
+      x-access: session
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionArrayResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /auth/sessions/{session_id}:
+    delete:
+      tags:
+      - auth
+      summary: Revoke one of own sessions
+      operationId: delete_auth_sessions_session_id
+      x-access: session
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /commands:
+    get:
+      tags:
+      - commands
+      summary: Allowlisted commands
+      operationId: get_commands
+      x-access: permission
+      x-permission: commands.read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandDefinitionArrayResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /commands/runs/{run_id}:
+    get:
+      tags:
+      - commands
+      summary: Status and redacted output of a command run
+      operationId: get_commands_runs_run_id
+      x-access: permission
+      x-permission: commands.read
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandRunResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /commands/{id}:
+    get:
+      tags:
+      - commands
+      summary: One command definition
+      operationId: get_commands_id
+      x-access: permission
+      x-permission: commands.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandDefinitionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /commands/{id}/execute:
+    post:
+      tags:
+      - commands
+      summary: Run an allowlisted command
+      operationId: post_commands_id_execute
+      x-access: permission
+      x-permission: commands.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommandExecuteRequest'
+      x-extra-permission: the command's own permission from the registry (CONTRACTS-001 section 9)
+      description: Route access needs commands.read; the registry entry's permission is checked in addition, and
+        the stricter one decides.
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandRunResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '501':
+          $ref: '#/components/responses/Disabled'
+  /dashboard/summary:
+    get:
+      tags:
+      - dashboard
+      summary: Consolidated overview; sources degrade independently
+      operationId: get_dashboard_summary
+      x-access: permission
+      x-permission: dashboard.read
+      description: findings is null while its source is unavailable (see meta.sources); never zeros.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardSummaryResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /dependencies/projects:
+    get:
+      tags:
+      - dependencies
+      summary: Dependency-Track projects
+      operationId: get_dependencies_projects
+      x-access: permission
+      x-permission: dependencies.read
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: q
+        in: query
+        schema:
+          type: string
+      - name: asset
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DependencyProjectListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /dependencies/projects/{uuid}:
+    get:
+      tags:
+      - dependencies
+      summary: Project details
+      operationId: get_dependencies_projects_uuid
+      x-access: permission
+      x-permission: dependencies.read
+      parameters:
+      - name: uuid
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DependencyProjectResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /dependencies/projects/{uuid}/components:
+    get:
+      tags:
+      - dependencies
+      summary: Components of a project
+      operationId: get_dependencies_projects_uuid_components
+      x-access: permission
+      x-permission: dependencies.read
+      parameters:
+      - name: uuid
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DependencyComponentListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /dependencies/projects/{uuid}/vulnerabilities:
+    get:
+      tags:
+      - dependencies
+      summary: Vulnerabilities of a project
+      operationId: get_dependencies_projects_uuid_vulnerabilities
+      x-access: permission
+      x-permission: dependencies.read
+      parameters:
+      - name: uuid
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: severity
+        in: query
+        schema:
+          type: string
+          enum:
+          - critical
+          - high
+          - medium
+          - low
+          - info
+          - unassigned
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DependencyVulnerabilityListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /findings:
+    get:
+      tags:
+      - findings
+      summary: List findings (never summed across origins)
+      operationId: get_findings
+      x-access: permission
+      x-permission: findings.read
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: asset
+        in: query
+        schema:
+          type: string
+      - name: priority
+        in: query
+        schema:
+          type: string
+          enum:
+          - p1
+          - p2
+          - p3
+          - p4
+          - p5
+      - name: severity
+        in: query
+        schema:
+          type: string
+          enum:
+          - critical
+          - high
+          - medium
+          - low
+          - info
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - active
+          - mitigated
+          - false_positive
+          - risk_accepted
+          - out_of_scope
+          - duplicate
+      - name: origin
+        in: query
+        schema:
+          type: string
+      - name: environment
+        in: query
+        schema:
+          type: string
+          enum:
+          - production
+          - preproduction
+      - name: cve
+        in: query
+        schema:
+          type: string
+      - name: kev
+        in: query
+        schema:
+          type: boolean
+      - name: q
+        in: query
+        schema:
+          type: string
+      - name: sort
+        in: query
+        schema:
+          type: string
+        description: 'One field, optionally prefixed with ''-''. Allowed: priority, severity, epss_score, first_seen'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /findings/{id}:
+    get:
+      tags:
+      - findings
+      summary: Finding details
+      operationId: get_findings_id
+      x-access: permission
+      x-permission: findings.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /findings/{id}/triage:
+    post:
+      tags:
+      - findings
+      summary: 'Reserved: always FEATURE_DISABLED in v1'
+      operationId: post_findings_id_triage
+      x-access: permission
+      x-permission: findings.triage
+      x-feature: reserved
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '501':
+          $ref: '#/components/responses/Disabled'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /integrations:
+    get:
+      tags:
+      - integrations
+      summary: Health of every integration
+      operationId: get_integrations
+      x-access: permission
+      x-permission: integrations.read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationHealthArrayResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /integrations/{id}/check:
+    post:
+      tags:
+      - integrations
+      summary: Run a health check now
+      operationId: post_integrations_id_check
+      x-access: permission
+      x-permission: integrations.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationHealthResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /jobs/{id}/events:
+    get:
+      tags:
+      - scans
+      summary: Server-Sent Events of one scan; resume with Last-Event-ID
+      operationId: get_jobs_id_events
+      x-access: permission
+      x-permission: scans.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Last-Event-ID
+        in: header
+        schema:
+          type: integer
+      description: 'At most 5 concurrent streams per user: the sixth gets 429 RATE_LIMITED with Retry-After. Clients
+        close the stream after scan.completed or scan.failed. scan.log_appended is defined but NOT emitted in v1:
+        clients poll /scans/{id}/logs.'
+      responses:
+        '200':
+          description: 'Event stream. Each event: id = sequence, data = JobEvent JSON.'
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/JobEvent'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /monitoring/agents:
+    get:
+      tags:
+      - monitoring
+      summary: Wazuh agents
+      operationId: get_monitoring_agents
+      x-access: permission
+      x-permission: monitoring.read
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitoringAgentListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /monitoring/summary:
+    get:
+      tags:
+      - monitoring
+      summary: Wazuh summary
+      operationId: get_monitoring_summary
+      x-access: permission
+      x-permission: monitoring.read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitoringSummaryResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /monitoring/vulnerabilities:
+    get:
+      tags:
+      - monitoring
+      summary: Wazuh vulnerabilities (not the Dojo copies)
+      operationId: get_monitoring_vulnerabilities
+      x-access: permission
+      x-permission: monitoring.read
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: severity
+        in: query
+        schema:
+          type: string
+          enum:
+          - critical
+          - high
+          - medium
+          - low
+          - info
+      - name: agent
+        in: query
+        schema:
+          type: string
+      description: Alerts, FIM and SCA views are added in contract 1.3.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitoringVulnerabilityListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /permissions:
+    get:
+      tags:
+      - roles
+      summary: Permission registry
+      operationId: get_permissions
+      x-access: permission
+      x-permission: roles.read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PermissionArrayResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /reports:
+    get:
+      tags:
+      - reports
+      summary: Generated reports (files in data/reports)
+      operationId: get_reports
+      x-access: permission
+      x-permission: reports.read
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportFileListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+      - reports
+      summary: Generate a report (runs as a command; no --send, no --out)
+      operationId: post_reports
+      x-access: permission
+      x-permission: reports.generate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportGenerateRequest'
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandRunResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /reports/{id}:
+    get:
+      tags:
+      - reports
+      summary: Report metadata
+      operationId: get_reports_id
+      x-access: permission
+      x-permission: reports.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportFileResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /reports/{id}/download:
+    get:
+      tags:
+      - reports
+      summary: Download by id, never by path
+      operationId: get_reports_id_download
+      x-access: permission
+      x-permission: reports.download
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: File
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            text/html:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /roles:
+    get:
+      tags:
+      - roles
+      summary: List roles
+      operationId: get_roles
+      x-access: permission
+      x-permission: roles.read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleArrayResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+      - roles
+      summary: Create a role
+      operationId: post_roles
+      x-access: permission
+      x-permission: roles.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleWrite'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /roles/{id}:
+    patch:
+      tags:
+      - roles
+      summary: Update a role (system roles keep their name)
+      operationId: patch_roles_id
+      x-access: permission
+      x-permission: roles.manage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleWrite'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /scans:
+    get:
+      tags:
+      - scans
+      summary: 'Scans: user requests and scheduler runs'
+      operationId: get_scans
+      x-access: permission
+      x-permission: scans.read
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: asset
+        in: query
+        schema:
+          type: string
+      - name: scanner
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - requested
+          - queued
+          - running
+          - completed
+          - failed
+          - cancelled
+      - name: trigger
+        in: query
+        schema:
+          type: string
+          enum:
+          - user
+          - scheduler
+          - cli
+      - name: sort
+        in: query
+        schema:
+          type: string
+        description: 'One field, optionally prefixed with ''-''. Allowed: requested_at, started_at, finished_at'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+      - scans
+      summary: Request a scan; the daemon runs it
+      operationId: post_scans
+      x-access: permission
+      x-permission: scans.launch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScanRequest'
+      description: 422 is SCAN_POLICY_VIOLATION with details[0].code naming the rule. The environment is derived
+        from the profile and is not accepted.
+      responses:
+        '202':
+          description: 'Accepted: status requested'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/PolicyViolation'
+  /scans/tools:
+    get:
+      tags:
+      - scans
+      summary: Scanners and profiles available (from the manifests)
+      operationId: get_scans_tools
+      x-access: permission
+      x-permission: scans.read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanToolArrayResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /scans/{id}:
+    get:
+      tags:
+      - scans
+      summary: One scan (id req-N or run-N)
+      operationId: get_scans_id
+      x-access: permission
+      x-permission: scans.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /scans/{id}/cancel:
+    post:
+      tags:
+      - scans
+      summary: 'Reserved: always FEATURE_DISABLED in v1'
+      operationId: post_scans_id_cancel
+      x-access: permission
+      x-permission: scans.cancel
+      x-feature: reserved
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '501':
+          $ref: '#/components/responses/Disabled'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /scans/{id}/logs:
+    get:
+      tags:
+      - scans
+      summary: Log text from a byte offset (redacted)
+      operationId: get_scans_id_logs
+      x-access: permission
+      x-permission: scans.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      description: NOT_FOUND with details[0].reason log_purged after retention.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanLogChunkResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /schedules:
+    get:
+      tags:
+      - schedules
+      summary: Derived schedule (not a stored table)
+      operationId: get_schedules
+      x-access: permission
+      x-permission: schedules.read
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: asset
+        in: query
+        schema:
+          type: string
+      - name: tool
+        in: query
+        schema:
+          type: string
+      - name: decision
+        in: query
+        schema:
+          type: string
+          enum:
+          - run
+          - wait
+          - skip
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleEntryListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /schedules/due:
+    get:
+      tags:
+      - schedules
+      summary: Entries the scheduler would run now
+      operationId: get_schedules_due
+      x-access: permission
+      x-permission: schedules.read
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleEntryListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /schedules/{asset_id}/{tool}:
+    patch:
+      tags:
+      - schedules
+      summary: Set or clear the cadence override (an asset edit)
+      operationId: patch_schedules_asset_id_tool
+      x-access: permission
+      x-permission: schedules.manage
+      parameters:
+      - name: asset_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tool
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleUpdate'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '502':
+          $ref: '#/components/responses/Upstream'
+  /settings:
+    get:
+      tags:
+      - settings
+      summary: Non-secret security settings
+      operationId: get_settings
+      x-access: permission
+      x-permission: settings.read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    patch:
+      tags:
+      - settings
+      summary: Change non-secret security settings
+      operationId: patch_settings
+      x-access: permission
+      x-permission: settings.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingsUpdate'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /setup/bootstrap:
+    post:
+      tags:
+      - auth
+      summary: Create the first administrator (closes itself afterwards)
+      operationId: post_setup_bootstrap
+      x-access: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BootstrapRequest'
+      description: 404 NOT_FOUND once an administrator exists.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StateDataResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      security: []
+  /system/health:
+    get:
+      tags:
+      - system
+      summary: Liveness only; touches no dependency
+      operationId: get_system_health
+      x-access: public
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status:
+                        type: string
+                        enum:
+                        - ok
+                    additionalProperties: false
+                    required:
+                    - status
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                additionalProperties: false
+                required:
+                - data
+                - meta
+      security: []
+  /system/info:
+    get:
+      tags:
+      - system
+      summary: Non-sensitive version and feature information
+      operationId: get_system_info
+      x-access: permission
+      x-permission: dashboard.read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemInfoResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /users:
+    get:
+      tags:
+      - users
+      summary: List users
+      operationId: get_users
+      x-access: permission
+      x-permission: users.read
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: q
+        in: query
+        schema:
+          type: string
+      - name: active
+        in: query
+        schema:
+          type: boolean
+      - name: role
+        in: query
+        schema:
+          type: string
+      - name: sort
+        in: query
+        schema:
+          type: string
+        description: 'One field, optionally prefixed with ''-''. Allowed: username, created_at, last_login_at'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+      - users
+      summary: Create a user (initial password, must be changed at first login)
+      operationId: post_users
+      x-access: permission
+      x-permission: users.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /users/{id}:
+    get:
+      tags:
+      - users
+      summary: User details
+      operationId: get_users_id
+      x-access: permission
+      x-permission: users.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+      - users
+      summary: Update display name, roles or active flag
+      operationId: patch_users_id
+      x-access: permission
+      x-permission: users.manage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /users/{id}/disable:
+    post:
+      tags:
+      - users
+      summary: Disable a user and revoke all sessions
+      operationId: post_users_id_disable
+      x-access: permission
+      x-permission: users.manage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /users/{id}/mfa/reset:
+    post:
+      tags:
+      - users
+      summary: Reset MFA; the user must enroll again
+      operationId: post_users_id_mfa_reset
+      x-access: permission
+      x-permission: users.manage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /users/{id}/sessions:
+    get:
+      tags:
+      - users
+      summary: Sessions of a user
+      operationId: get_users_id_sessions
+      x-access: permission
+      x-permission: users.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionArrayResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /users/{id}/sessions/{sid}:
+    delete:
+      tags:
+      - users
+      summary: Revoke a user's session
+      operationId: delete_users_id_sessions_sid
+      x-access: permission
+      x-permission: users.manage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: sid
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: aspm_session
+      description: HttpOnly server-side session. State-changing requests also need the X-CSRF-Token header (double
+        submit of the aspm_csrf cookie).
+  parameters:
+    page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    page_size:
+      name: page_size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 25
+  responses:
+    Unauthenticated:
+      description: No or expired session (UNAUTHENTICATED), or MFA step pending (MFA_REQUIRED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Missing permission or CSRF failure (FORBIDDEN)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Unknown or invisible resource, or an unlisted path (NOT_FOUND)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Validation:
+      description: Invalid input (VALIDATION_ERROR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: State conflict, e.g. duplicate scan request (CONFLICT)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PolicyViolation:
+      description: Scan safety rule failed (SCAN_POLICY_VIOLATION); details[0].code names the rule
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: Too many requests (RATE_LIMITED); Retry-After header set
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Upstream:
+      description: An integration is unavailable (UPSTREAM_UNAVAILABLE); details[0].source names it
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Disabled:
+      description: Capability reserved, not offered in v1 (FEATURE_DISABLED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Asset:
+      type: object
+      properties:
+        id:
+          type: string
+        external_id:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+          enum:
+          - application
+          - server
+        kind:
+          type: string
+          enum:
+          - app
+          - server
+        product_type:
+          type: string
+        criticality:
+          type: string
+        criticality_weight:
+          type: integer
+        tags:
+          type: array
+          items:
+            type: string
+        targets:
+          type: object
+          properties:
+            prod_url:
+              type: string
+              nullable: true
+            preprod_url:
+              type: string
+              nullable: true
+            repo:
+              type: string
+              nullable: true
+            repo_ref:
+              type: string
+            images:
+              type: array
+              items:
+                type: string
+            hosts:
+              type: array
+              items:
+                type: string
+            servers:
+              type: array
+              items:
+                type: string
+            wazuh_agents:
+              type: array
+              items:
+                type: string
+          additionalProperties: false
+          required:
+          - prod_url
+          - preprod_url
+          - repo
+          - repo_ref
+          - images
+          - hosts
+          - servers
+          - wazuh_agents
+        tool_options:
+          type: object
+          additionalProperties: true
+        has_credential:
+          type: boolean
+        status:
+          type: string
+          enum:
+          - active
+          - paused
+          - invalid
+        environments:
+          type: array
+          items:
+            type: string
+            enum:
+            - production
+            - preproduction
+        schedule:
+          type: array
+          items:
+            type: object
+            properties:
+              tool:
+                type: string
+              profile:
+                type: string
+              environment:
+                type: string
+                enum:
+                - production
+                - preproduction
+              target_field:
+                type: string
+              every:
+                type: string
+            additionalProperties: false
+            required:
+            - tool
+            - profile
+            - environment
+            - target_field
+            - every
+        authorization:
+          type: object
+          properties:
+            ref:
+              type: string
+            expires:
+              type: string
+              format: date
+          additionalProperties: false
+          required:
+          - ref
+          - expires
+          nullable: true
+        errors:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        last_scan_at:
+          type: string
+          format: date-time
+          nullable: true
+        next_scan_at:
+          type: string
+          format: date-time
+          nullable: true
+        source:
+          type: string
+          enum:
+          - defectdojo
+        synced_at:
+          type: string
+          format: date-time
+          nullable: true
+      additionalProperties: false
+      required:
+      - id
+      - external_id
+      - name
+      - type
+      - kind
+      - product_type
+      - criticality
+      - criticality_weight
+      - tags
+      - targets
+      - tool_options
+      - has_credential
+      - status
+      - environments
+      - schedule
+      - authorization
+      - errors
+      - warnings
+      - last_scan_at
+      - next_scan_at
+      - source
+      - synced_at
+    AssetCreate:
+      type: object
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+          - app
+          - server
+        criticality:
+          type: string
+          enum:
+          - very high
+          - high
+          - medium
+          - low
+          - very low
+        prod_url:
+          type: string
+        preprod_url:
+          type: string
+        repo:
+          type: string
+        repo_ref:
+          type: string
+        images:
+          type: array
+          items:
+            type: string
+        hosts:
+          type: array
+          items:
+            type: string
+        servers:
+          type: array
+          items:
+            type: string
+        wazuh_agent:
+          type: string
+        scans:
+          type: array
+          items:
+            type: string
+          description: Tool NAMES such as nuclei or trivy. The server writes the tags scan:<tool>.
+      additionalProperties: false
+      required:
+      - name
+      - kind
+      - criticality
+    AssetScanTags:
+      type: object
+      properties:
+        add:
+          type: array
+          items:
+            type: string
+          description: Tool NAMES (nuclei, trivy, ...), not tags.
+        remove:
+          type: array
+          items:
+            type: string
+          description: Tool NAMES (nuclei, trivy, ...), not tags.
+      additionalProperties: false
+    AssetUpdate:
+      type: object
+      properties:
+        prod_url:
+          type: string
+        preprod_url:
+          type: string
+        repo:
+          type: string
+        repo_ref:
+          type: string
+        wazuh_agent:
+          type: string
+        add_images:
+          type: array
+          items:
+            type: string
+        remove_images:
+          type: array
+          items:
+            type: string
+        add_hosts:
+          type: array
+          items:
+            type: string
+        remove_hosts:
+          type: array
+          items:
+            type: string
+        add_servers:
+          type: array
+          items:
+            type: string
+        remove_servers:
+          type: array
+          items:
+            type: string
+        criticality:
+          type: string
+        cadence:
+          type: object
+          additionalProperties:
+            type: string
+            nullable: true
+          description: 'tool -> duration: a whole number then m, h or d (30m, 12h, 7d); null removes the override'
+      additionalProperties: false
+    AuditEvent:
+      type: object
+      properties:
+        id:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+        actor_id:
+          type: string
+          nullable: true
+        actor_username:
+          type: string
+          nullable: true
+        action:
+          type: string
+        resource_type:
+          type: string
+        resource_id:
+          type: string
+          nullable: true
+        outcome:
+          type: string
+          enum:
+          - success
+          - failure
+          - denied
+        request_id:
+          type: string
+        source_ip:
+          type: string
+          nullable: true
+        metadata:
+          type: object
+          additionalProperties: true
+      additionalProperties: false
+      required:
+      - id
+      - occurred_at
+      - actor_id
+      - actor_username
+      - action
+      - resource_type
+      - resource_id
+      - outcome
+      - request_id
+      - source_ip
+      - metadata
+    BootstrapRequest:
+      type: object
+      properties:
+        setup_token:
+          type: string
+          description: PENDING OWNER APPROVAL (CHANGELOG 1.1.1 item 6). Required once approved.
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+        display_name:
+          type: string
+      additionalProperties: false
+      required:
+      - username
+      - password
+    CommandDefinition:
+      type: object
+      properties:
+        id:
+          type: string
+        description:
+          type: string
+        permission:
+          type: string
+        parameters:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandParameter'
+        timeout_seconds:
+          type: integer
+        single_flight:
+          type: boolean
+        available:
+          type: boolean
+        unavailable_reason:
+          type: string
+          nullable: true
+      additionalProperties: false
+      required:
+      - id
+      - description
+      - permission
+      - parameters
+      - timeout_seconds
+      - single_flight
+      - available
+      - unavailable_reason
+    CommandExecuteRequest:
+      type: object
+      properties:
+        parameters:
+          type: object
+          additionalProperties: true
+      additionalProperties: false
+    CommandParameter:
+      type: object
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          enum:
+          - string
+          - integer
+          - boolean
+          - enum
+        required:
+          type: boolean
+        description:
+          type: string
+        values:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+      required:
+      - name
+      - type
+      - required
+      - description
+    CommandRun:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^cmd-
+        command_id:
+          type: string
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - succeeded
+          - failed
+          - timed_out
+        requested_by:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        output:
+          type: string
+          nullable: true
+        output_truncated:
+          type: boolean
+        error:
+          type: string
+          nullable: true
+      additionalProperties: false
+      required:
+      - id
+      - command_id
+      - status
+      - requested_by
+      - started_at
+      - finished_at
+      - output
+      - output_truncated
+      - error
+    DashboardSummary:
+      type: object
+      properties:
+        findings:
+          type: object
+          properties:
+            open_total:
+              type: integer
+            by_priority:
+              type: object
+              properties:
+                p1:
+                  type: integer
+                p2:
+                  type: integer
+                p3:
+                  type: integer
+                p4:
+                  type: integer
+                p5:
+                  type: integer
+                unprioritized:
+                  type: integer
+              additionalProperties: false
+              required:
+              - p1
+              - p2
+              - p3
+              - p4
+              - p5
+              - unprioritized
+            by_severity:
+              type: object
+              properties:
+                critical:
+                  type: integer
+                high:
+                  type: integer
+                medium:
+                  type: integer
+                low:
+                  type: integer
+                info:
+                  type: integer
+              additionalProperties: false
+              required:
+              - critical
+              - high
+              - medium
+              - low
+              - info
+            known_exploited:
+              type: integer
+          additionalProperties: false
+          required:
+          - open_total
+          - by_priority
+          - by_severity
+          - known_exploited
+          nullable: true
+        assets:
+          type: object
+          properties:
+            total:
+              type: integer
+            active:
+              type: integer
+            paused:
+              type: integer
+            invalid:
+              type: integer
+          additionalProperties: false
+          required:
+          - total
+          - active
+          - paused
+          - invalid
+        scans_7d:
+          type: object
+          properties:
+            completed:
+              type: integer
+            failed:
+              type: integer
+            running:
+              type: integer
+          additionalProperties: false
+          required:
+          - completed
+          - failed
+          - running
+        stale_coverage:
+          type: integer
+        integrations:
+          type: array
+          items:
+            $ref: '#/components/schemas/IntegrationHealth'
+      additionalProperties: false
+      required:
+      - findings
+      - assets
+      - scans_7d
+      - stale_coverage
+      - integrations
+    DependencyComponent:
+      type: object
+      properties:
+        uuid:
+          type: string
+        name:
+          type: string
+        version:
+          type: string
+          nullable: true
+        purl:
+          type: string
+          nullable: true
+        vulnerability_count:
+          type: integer
+        retrieved_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - uuid
+      - name
+      - version
+      - purl
+      - vulnerability_count
+      - retrieved_at
+    DependencyProject:
+      type: object
+      properties:
+        uuid:
+          type: string
+        name:
+          type: string
+        version:
+          type: string
+          nullable: true
+        asset_id:
+          type: string
+          nullable: true
+        last_bom_import:
+          type: string
+          format: date-time
+          nullable: true
+        metrics:
+          type: object
+          properties:
+            critical:
+              type: integer
+            high:
+              type: integer
+            medium:
+              type: integer
+            low:
+              type: integer
+            unassigned:
+              type: integer
+            components:
+              type: integer
+          additionalProperties: false
+          required:
+          - critical
+          - high
+          - medium
+          - low
+          - unassigned
+          - components
+        source_url:
+          type: string
+          nullable: true
+        retrieved_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - uuid
+      - name
+      - version
+      - asset_id
+      - last_bom_import
+      - metrics
+      - source_url
+      - retrieved_at
+    DependencyVulnerability:
+      type: object
+      properties:
+        id:
+          type: string
+        source:
+          type: string
+          enum:
+          - dependency_track
+        project:
+          type: object
+          properties:
+            uuid:
+              type: string
+            name:
+              type: string
+            version:
+              type: string
+              nullable: true
+            asset_id:
+              type: string
+              nullable: true
+          additionalProperties: false
+          required:
+          - uuid
+          - name
+          - version
+          - asset_id
+        component:
+          type: object
+          properties:
+            uuid:
+              type: string
+            name:
+              type: string
+            version:
+              type: string
+              nullable: true
+            purl:
+              type: string
+              nullable: true
+          additionalProperties: false
+          required:
+          - uuid
+          - name
+          - version
+          - purl
+        vulnerability:
+          type: object
+          properties:
+            id:
+              type: string
+            source:
+              type: string
+            severity:
+              type: string
+              enum:
+              - critical
+              - high
+              - medium
+              - low
+              - info
+              - unassigned
+            cvss:
+              type: number
+              nullable: true
+          additionalProperties: false
+          required:
+          - id
+          - source
+          - severity
+          - cvss
+        analysis_state:
+          type: string
+        source_url:
+          type: string
+          nullable: true
+        retrieved_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - id
+      - source
+      - project
+      - component
+      - vulnerability
+      - analysis_state
+      - source_url
+      - retrieved_at
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              enum:
+              - VALIDATION_ERROR
+              - UNAUTHENTICATED
+              - MFA_REQUIRED
+              - FORBIDDEN
+              - NOT_FOUND
+              - CONFLICT
+              - SCAN_POLICY_VIOLATION
+              - RATE_LIMITED
+              - UPSTREAM_UNAVAILABLE
+              - FEATURE_DISABLED
+              - INTERNAL_ERROR
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+            request_id:
+              type: string
+          additionalProperties: false
+          required:
+          - code
+          - message
+          - details
+          - request_id
+      additionalProperties: false
+      required:
+      - error
+    Finding:
+      type: object
+      properties:
+        id:
+          type: string
+        external_id:
+          type: string
+        source:
+          type: string
+          enum:
+          - defectdojo
+        origin:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        severity:
+          type: string
+          enum:
+          - critical
+          - high
+          - medium
+          - low
+          - info
+        original_severity:
+          type: string
+          enum:
+          - critical
+          - high
+          - medium
+          - low
+          - info
+          nullable: true
+        priority:
+          type: string
+          enum:
+          - p1
+          - p2
+          - p3
+          - p4
+          - p5
+          nullable: true
+        status:
+          type: string
+          enum:
+          - active
+          - mitigated
+          - false_positive
+          - risk_accepted
+          - out_of_scope
+          - duplicate
+        asset:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+          additionalProperties: false
+          required:
+          - id
+          - name
+        environment:
+          type: string
+          enum:
+          - production
+          - preproduction
+          nullable: true
+        engagement:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+          additionalProperties: false
+          required:
+          - id
+          - name
+        test_id:
+          type: string
+          nullable: true
+        component:
+          type: string
+          nullable: true
+        cve:
+          type: array
+          items:
+            type: string
+        epss_score:
+          type: number
+          nullable: true
+        epss_percentile:
+          type: number
+          nullable: true
+        known_exploited:
+          type: boolean
+        kev_date:
+          type: string
+          format: date
+          nullable: true
+        first_seen:
+          type: string
+          format: date-time
+          nullable: true
+        last_seen:
+          type: string
+          format: date-time
+          nullable: true
+        remediation:
+          type: string
+          nullable: true
+        source_url:
+          type: string
+          nullable: true
+        retrieved_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - id
+      - external_id
+      - source
+      - origin
+      - title
+      - description
+      - severity
+      - original_severity
+      - priority
+      - status
+      - asset
+      - environment
+      - engagement
+      - test_id
+      - component
+      - cve
+      - epss_score
+      - epss_percentile
+      - known_exploited
+      - kev_date
+      - first_seen
+      - last_seen
+      - remediation
+      - source_url
+      - retrieved_at
+    IntegrationHealth:
+      type: object
+      properties:
+        id:
+          type: string
+          enum:
+          - defectdojo
+          - dependency_track
+          - wazuh
+          - docker
+          - gvm
+          - smtp
+          - feeds
+          - state_db
+        status:
+          type: string
+          enum:
+          - ok
+          - warn
+          - fail
+          - disabled
+          - unknown
+        detail:
+          type: string
+        checked_at:
+          type: string
+          format: date-time
+        latency_ms:
+          type: integer
+          nullable: true
+      additionalProperties: false
+      required:
+      - id
+      - status
+      - detail
+      - checked_at
+      - latency_ms
+    JobEvent:
+      oneOf:
+      - type: object
+        properties:
+          event_id:
+            type: string
+          event_type:
+            type: string
+            enum:
+            - scan.requested
+          occurred_at:
+            type: string
+            format: date-time
+          job_id:
+            type: string
+            pattern: ^(req|run)-[0-9]+$
+          sequence:
+            type: integer
+            minimum: 1
+          data:
+            type: object
+            properties:
+              asset:
+                type: string
+              scanner:
+                type: string
+              profile:
+                type: string
+              environment:
+                type: string
+                enum:
+                - production
+                - preproduction
+              target:
+                type: string
+            additionalProperties: false
+            required:
+            - asset
+            - scanner
+            - profile
+            - environment
+            - target
+        additionalProperties: false
+        required:
+        - event_id
+        - event_type
+        - occurred_at
+        - job_id
+        - sequence
+        - data
+      - type: object
+        properties:
+          event_id:
+            type: string
+          event_type:
+            type: string
+            enum:
+            - scan.queued
+          occurred_at:
+            type: string
+            format: date-time
+          job_id:
+            type: string
+            pattern: ^(req|run)-[0-9]+$
+          sequence:
+            type: integer
+            minimum: 1
+          data:
+            type: object
+            properties:
+              reason:
+                type: string
+            additionalProperties: false
+            required:
+            - reason
+        additionalProperties: false
+        required:
+        - event_id
+        - event_type
+        - occurred_at
+        - job_id
+        - sequence
+        - data
+      - type: object
+        properties:
+          event_id:
+            type: string
+          event_type:
+            type: string
+            enum:
+            - scan.stage_changed
+          occurred_at:
+            type: string
+            format: date-time
+          job_id:
+            type: string
+            pattern: ^(req|run)-[0-9]+$
+          sequence:
+            type: integer
+            minimum: 1
+          data:
+            type: object
+            properties:
+              stage:
+                type: string
+                enum:
+                - initializing
+                - running
+                - processing
+                - importing
+                - enriching
+                - uploading_sbom
+              message:
+                type: string
+                nullable: true
+            additionalProperties: false
+            required:
+            - stage
+            - message
+        additionalProperties: false
+        required:
+        - event_id
+        - event_type
+        - occurred_at
+        - job_id
+        - sequence
+        - data
+      - type: object
+        properties:
+          event_id:
+            type: string
+          event_type:
+            type: string
+            enum:
+            - scan.log_appended
+          occurred_at:
+            type: string
+            format: date-time
+          job_id:
+            type: string
+            pattern: ^(req|run)-[0-9]+$
+          sequence:
+            type: integer
+            minimum: 1
+          data:
+            type: object
+            properties:
+              offset:
+                type: integer
+              length:
+                type: integer
+            additionalProperties: false
+            required:
+            - offset
+            - length
+        additionalProperties: false
+        required:
+        - event_id
+        - event_type
+        - occurred_at
+        - job_id
+        - sequence
+        - data
+      - type: object
+        properties:
+          event_id:
+            type: string
+          event_type:
+            type: string
+            enum:
+            - scan.completed
+          occurred_at:
+            type: string
+            format: date-time
+          job_id:
+            type: string
+            pattern: ^(req|run)-[0-9]+$
+          sequence:
+            type: integer
+            minimum: 1
+          data:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                - completed
+              findings_total:
+                type: integer
+                nullable: true
+              dojo_test_id:
+                type: string
+                nullable: true
+            additionalProperties: false
+            required:
+            - status
+            - findings_total
+            - dojo_test_id
+        additionalProperties: false
+        required:
+        - event_id
+        - event_type
+        - occurred_at
+        - job_id
+        - sequence
+        - data
+      - type: object
+        properties:
+          event_id:
+            type: string
+          event_type:
+            type: string
+            enum:
+            - scan.failed
+          occurred_at:
+            type: string
+            format: date-time
+          job_id:
+            type: string
+            pattern: ^(req|run)-[0-9]+$
+          sequence:
+            type: integer
+            minimum: 1
+          data:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                - failed
+              stage:
+                type: string
+                nullable: true
+              error_code:
+                type: string
+                enum:
+                - STEP_FAILED
+                - TIMEOUT
+                - INTERRUPTED
+                - IMPORT_FAILED
+                - UPSTREAM
+                - UNEXPECTED
+                - REJECTED
+                - EXPIRED
+                nullable: true
+              error:
+                type: string
+                maxLength: 500
+              reason:
+                type: string
+            additionalProperties: false
+            required:
+            - status
+            - stage
+            - error_code
+            - error
+        additionalProperties: false
+        required:
+        - event_id
+        - event_type
+        - occurred_at
+        - job_id
+        - sequence
+        - data
+    ListMeta:
+      type: object
+      properties:
+        request_id:
+          type: string
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        sources:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/SourceStatus'
+        partial:
+          type: boolean
+        aggregation:
+          type: string
+          enum:
+          - per_origin
+          - unique_cve_per_asset
+      additionalProperties: false
+      required:
+      - request_id
+      - page
+      - page_size
+      - total
+    LoginRequest:
+      type: object
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+      additionalProperties: false
+      required:
+      - username
+      - password
+    LoginState:
+      type: string
+      enum:
+      - authenticated
+      - mfa_required
+      - mfa_enrollment_required
+      - password_change_required
+    Me:
+      type: object
+      properties:
+        id:
+          type: string
+        username:
+          type: string
+        display_name:
+          type: string
+        active:
+          type: boolean
+        mfa_enabled:
+          type: boolean
+        roles:
+          type: array
+          items:
+            type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        state:
+          type: string
+          enum:
+          - authenticated
+          - mfa_required
+          - mfa_enrollment_required
+          - password_change_required
+        session_expires_at:
+          type: string
+          format: date-time
+          nullable: true
+      additionalProperties: false
+      required:
+      - id
+      - username
+      - display_name
+      - active
+      - mfa_enabled
+      - roles
+      - permissions
+      - state
+      - session_expires_at
+    Meta:
+      type: object
+      properties:
+        request_id:
+          type: string
+        sources:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/SourceStatus'
+        partial:
+          type: boolean
+        aggregation:
+          type: string
+          enum:
+          - per_origin
+          - unique_cve_per_asset
+      additionalProperties: false
+      required:
+      - request_id
+    MfaEnrollConfirmRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          pattern: ^[0-9]{6}$
+      additionalProperties: false
+      required:
+      - code
+    MfaEnrollStart:
+      type: object
+      properties:
+        otpauth_uri:
+          type: string
+        secret_b32:
+          type: string
+        qr_svg:
+          type: string
+      additionalProperties: false
+      required:
+      - otpauth_uri
+      - secret_b32
+      - qr_svg
+    MfaVerifyRequest:
+      oneOf:
+      - type: object
+        properties:
+          code:
+            type: string
+            pattern: ^[0-9]{6}$
+        additionalProperties: false
+        required:
+        - code
+      - type: object
+        properties:
+          recovery_code:
+            type: string
+        additionalProperties: false
+        required:
+        - recovery_code
+    MonitoringAgent:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+        ip:
+          type: string
+          nullable: true
+        os:
+          type: string
+          nullable: true
+        last_keepalive:
+          type: string
+          format: date-time
+          nullable: true
+        category:
+          type: string
+          enum:
+          - agent
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - status
+      - ip
+      - os
+      - last_keepalive
+      - category
+    MonitoringSummary:
+      type: object
+      properties:
+        agents:
+          type: object
+          properties:
+            total:
+              type: integer
+            active:
+              type: integer
+            disconnected:
+              type: integer
+          additionalProperties: false
+          required:
+          - total
+          - active
+          - disconnected
+          nullable: true
+        vulnerabilities:
+          type: object
+          properties:
+            critical:
+              type: integer
+            high:
+              type: integer
+            medium:
+              type: integer
+            low:
+              type: integer
+          additionalProperties: false
+          required:
+          - critical
+          - high
+          - medium
+          - low
+          nullable: true
+      additionalProperties: false
+      required:
+      - agents
+      - vulnerabilities
+    MonitoringVulnerability:
+      type: object
+      properties:
+        agent_id:
+          type: string
+        agent_name:
+          type: string
+        cve:
+          type: string
+        severity:
+          type: string
+          enum:
+          - critical
+          - high
+          - medium
+          - low
+          - info
+        package:
+          type: string
+          nullable: true
+        detected_at:
+          type: string
+          format: date-time
+          nullable: true
+        category:
+          type: string
+          enum:
+          - vulnerability
+      additionalProperties: false
+      required:
+      - agent_id
+      - agent_name
+      - cve
+      - severity
+      - package
+      - detected_at
+      - category
+    PasswordChangeRequest:
+      type: object
+      properties:
+        current_password:
+          type: string
+          format: password
+        new_password:
+          type: string
+          format: password
+      additionalProperties: false
+      required:
+      - current_password
+      - new_password
+    Permission:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+          - active
+          - reserved
+        note:
+          type: string
+      additionalProperties: false
+      required:
+      - id
+      - status
+    RecoveryCodes:
+      type: object
+      properties:
+        recovery_codes:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+      required:
+      - recovery_codes
+    ReportFile:
+      type: object
+      properties:
+        id:
+          type: string
+        period_kind:
+          type: string
+          enum:
+          - quarter
+          - month
+          - 90d
+        period_start:
+          type: string
+          format: date
+        period_end:
+          type: string
+          format: date
+        language:
+          type: string
+          enum:
+          - en
+          - fr
+        format:
+          type: string
+          enum:
+          - pdf
+          - html
+        size_bytes:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        sample:
+          type: boolean
+      additionalProperties: false
+      required:
+      - id
+      - period_kind
+      - period_start
+      - period_end
+      - language
+      - format
+      - size_bytes
+      - created_at
+      - sample
+    ReportGenerateRequest:
+      type: object
+      properties:
+        period:
+          type: string
+          enum:
+          - quarter
+          - month
+          - 90d
+        lang:
+          type: string
+          enum:
+          - en
+          - fr
+          - both
+        as_of:
+          type: string
+          format: date
+        sample:
+          type: boolean
+        html_only:
+          type: boolean
+      additionalProperties: false
+    Role:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        system:
+          type: boolean
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - description
+      - permissions
+      - system
+    RoleWrite:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+      required:
+      - name
+      - permissions
+    Scan:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^(req|run)-[0-9]+$
+        run_id:
+          type: integer
+          nullable: true
+        trigger:
+          type: string
+          enum:
+          - user
+          - scheduler
+          - cli
+        asset_id:
+          type: string
+        scanner:
+          type: string
+        profile:
+          type: string
+        environment:
+          type: string
+          enum:
+          - production
+          - preproduction
+        target:
+          type: string
+        requested_by:
+          type: string
+          nullable: true
+        requested_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum:
+          - requested
+          - queued
+          - running
+          - completed
+          - failed
+          - cancelled
+        stage:
+          type: string
+          description: 'Free label. Known values: requested, queued, initializing, running, processing, importing,
+            enriching, uploading_sbom. Clients must render unknown values as text.'
+          nullable: true
+        queue_reason:
+          type: string
+          nullable: true
+        progress:
+          type: number
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        attempt:
+          type: integer
+        exit_code:
+          type: integer
+          nullable: true
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              enum:
+              - STEP_FAILED
+              - TIMEOUT
+              - INTERRUPTED
+              - IMPORT_FAILED
+              - UPSTREAM
+              - UNEXPECTED
+              - REJECTED
+              - EXPIRED
+            message:
+              type: string
+          additionalProperties: false
+          required:
+          - code
+          - message
+          nullable: true
+        result:
+          type: object
+          properties:
+            dojo_test_id:
+              type: string
+              nullable: true
+            findings_total:
+              type: integer
+              nullable: true
+          additionalProperties: false
+          required:
+          - dojo_test_id
+          - findings_total
+      additionalProperties: false
+      required:
+      - id
+      - run_id
+      - trigger
+      - asset_id
+      - scanner
+      - profile
+      - environment
+      - target
+      - requested_by
+      - requested_at
+      - status
+      - stage
+      - queue_reason
+      - progress
+      - started_at
+      - updated_at
+      - finished_at
+      - attempt
+      - exit_code
+      - error
+      - result
+    ScanLogChunk:
+      type: object
+      properties:
+        text:
+          type: string
+        next_offset:
+          type: integer
+        complete:
+          type: boolean
+      additionalProperties: false
+      required:
+      - text
+      - next_offset
+      - complete
+    ScanRequest:
+      type: object
+      properties:
+        asset_id:
+          type: string
+        scanner:
+          type: string
+        profile:
+          type: string
+        target:
+          type: string
+      additionalProperties: false
+      required:
+      - asset_id
+      - scanner
+      - profile
+    ScanTool:
+      type: object
+      properties:
+        tool:
+          type: string
+        runner:
+          type: string
+          enum:
+          - docker
+          - gmp
+          - http_pull
+        profiles:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              environment:
+                type: string
+                enum:
+                - production
+                - preproduction
+              applies_to:
+                type: string
+            additionalProperties: false
+            required:
+            - name
+            - environment
+            - applies_to
+      additionalProperties: false
+      required:
+      - tool
+      - runner
+      - profiles
+    ScheduleEntry:
+      type: object
+      properties:
+        asset_id:
+          type: string
+        tool:
+          type: string
+        profile:
+          type: string
+        environment:
+          type: string
+          enum:
+          - production
+          - preproduction
+        target:
+          type: string
+        every:
+          type: string
+        last_success_at:
+          type: string
+          format: date-time
+          nullable: true
+        next_due_at:
+          type: string
+          format: date-time
+          nullable: true
+        decision:
+          type: string
+          enum:
+          - run
+          - wait
+          - skip
+        reason:
+          type: string
+        consecutive_failures:
+          type: integer
+      additionalProperties: false
+      required:
+      - asset_id
+      - tool
+      - profile
+      - environment
+      - target
+      - every
+      - last_success_at
+      - next_due_at
+      - decision
+      - reason
+      - consecutive_failures
+    ScheduleUpdate:
+      type: object
+      properties:
+        every:
+          type: string
+          description: duration like 12h or 7d; null removes the override
+          nullable: true
+      additionalProperties: false
+      required:
+      - every
+    Session:
+      type: object
+      properties:
+        id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        user_agent:
+          type: string
+          nullable: true
+        source_ip:
+          type: string
+          nullable: true
+        current:
+          type: boolean
+      additionalProperties: false
+      required:
+      - id
+      - created_at
+      - last_seen_at
+      - expires_at
+      - user_agent
+      - source_ip
+      - current
+    Settings:
+      type: object
+      properties:
+        session_idle_minutes:
+          type: integer
+        session_absolute_hours:
+          type: integer
+        mfa_required:
+          type: boolean
+        password_min_length:
+          type: integer
+        lockout_threshold:
+          type: integer
+        lockout_minutes:
+          type: integer
+        audit_retention_days:
+          type: integer
+          minimum: 90
+          maximum: 3650
+          description: Audit rows older than this are purged by a maintenance command, never by the API.
+      additionalProperties: false
+      required:
+      - session_idle_minutes
+      - session_absolute_hours
+      - mfa_required
+      - password_min_length
+      - lockout_threshold
+      - lockout_minutes
+      - audit_retention_days
+    SettingsUpdate:
+      type: object
+      properties:
+        session_idle_minutes:
+          type: integer
+        session_absolute_hours:
+          type: integer
+        mfa_required:
+          type: boolean
+        password_min_length:
+          type: integer
+        lockout_threshold:
+          type: integer
+        lockout_minutes:
+          type: integer
+        audit_retention_days:
+          type: integer
+          minimum: 90
+          maximum: 3650
+      additionalProperties: false
+    SourceStatus:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+          - unavailable
+        error:
+          type: string
+      additionalProperties: false
+      required:
+      - status
+    StateData:
+      type: object
+      properties:
+        state:
+          type: string
+          enum:
+          - authenticated
+          - mfa_required
+          - mfa_enrollment_required
+          - password_change_required
+      additionalProperties: false
+      required:
+      - state
+    SystemInfo:
+      type: object
+      properties:
+        api_version:
+          type: string
+        contract_version:
+          type: string
+        orchestrator_schema_version:
+          type: integer
+          nullable: true
+        timezone:
+          type: string
+        features:
+          type: object
+          properties:
+            scan_cancel:
+              type: boolean
+            findings_triage:
+              type: boolean
+            reports_send:
+              type: boolean
+          additionalProperties: false
+          required:
+          - scan_cancel
+          - findings_triage
+          - reports_send
+      additionalProperties: false
+      required:
+      - api_version
+      - contract_version
+      - orchestrator_schema_version
+      - timezone
+      - features
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        username:
+          type: string
+        display_name:
+          type: string
+        active:
+          type: boolean
+        mfa_enabled:
+          type: boolean
+        roles:
+          type: array
+          items:
+            type: string
+          description: Role ids. A role's id equals its name.
+        created_at:
+          type: string
+          format: date-time
+        last_login_at:
+          type: string
+          format: date-time
+          nullable: true
+      additionalProperties: false
+      required:
+      - id
+      - username
+      - display_name
+      - active
+      - mfa_enabled
+      - roles
+      - created_at
+      - last_login_at
+    UserCreate:
+      type: object
+      properties:
+        username:
+          type: string
+        display_name:
+          type: string
+        initial_password:
+          type: string
+          format: password
+        roles:
+          type: array
+          items:
+            type: string
+          description: Role ids (= role names).
+      additionalProperties: false
+      required:
+      - username
+      - display_name
+      - initial_password
+      - roles
+    UserUpdate:
+      type: object
+      properties:
+        display_name:
+          type: string
+        active:
+          type: boolean
+        roles:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+    AssetListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Asset'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    AssetResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Asset'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    AuditEventListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    CommandDefinitionArrayResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandDefinition'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    CommandDefinitionResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/CommandDefinition'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    CommandRunResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/CommandRun'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    DashboardSummaryResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/DashboardSummary'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    DependencyComponentListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/DependencyComponent'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    DependencyProjectListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/DependencyProject'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    DependencyProjectResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/DependencyProject'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    DependencyVulnerabilityListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/DependencyVulnerability'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    FindingListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Finding'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    FindingResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Finding'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    IntegrationHealthArrayResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/IntegrationHealth'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    IntegrationHealthResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/IntegrationHealth'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    MeResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Me'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    MfaEnrollStartResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/MfaEnrollStart'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    MonitoringAgentListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MonitoringAgent'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    MonitoringSummaryResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/MonitoringSummary'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    MonitoringVulnerabilityListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MonitoringVulnerability'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    PermissionArrayResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Permission'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    RecoveryCodesResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/RecoveryCodes'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    ReportFileListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReportFile'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    ReportFileResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/ReportFile'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    RoleArrayResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    RoleResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Role'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    ScanListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scan'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    ScanLogChunkResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/ScanLogChunk'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    ScanResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Scan'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    ScanToolArrayResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScanTool'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    ScheduleEntryListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScheduleEntry'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    SessionArrayResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Session'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    SettingsResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Settings'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    StateDataResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/StateData'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    SystemInfoResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/SystemInfo'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    UserListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      additionalProperties: false
+      required:
+      - data
+      - meta
+    UserResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/User'
+        meta:
+          $ref: '#/components/schemas/Meta'
+      additionalProperties: false
+      required:
+      - data
+      - meta

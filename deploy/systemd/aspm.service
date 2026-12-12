@@ -1,0 +1,25 @@
+# ASPM orchestrator as a systemd service on VM-1.
+# EDIT: User, Group and the paths if your project is not in /opt/aspm.
+[Unit]
+Description=ASPM orchestrator (scheduler daemon)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=aspm
+Group=aspm
+SupplementaryGroups=docker
+WorkingDirectory=/opt/aspm
+EnvironmentFile=/opt/aspm/secrets/aspm.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/aspm/.venv/bin/aspm daemon
+Restart=on-failure
+RestartSec=30
+KillSignal=SIGTERM
+# Must be >= scheduler.shutdown_wait (default 1m) in config/aspm.yml
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

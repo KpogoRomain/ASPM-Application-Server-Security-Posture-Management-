@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1
+# ASPM web API image. Self-contained and reproducible: a pinned Python base, the EXACT dependency set every integration test ran
+# against (backend/requirements.lock.txt, Python 3.12), WeasyPrint pinned separately (deploy/api/requirements-pdf.txt), then the
+# `aspm` orchestrator package and the `aspm_api` backend installed from this checkout without resolving anything again.
+# No Docker socket is needed or used, and no orchestrator image is needed: the API never runs scans.
+#
+# Build it with  deploy/bin/aspm-web build  (it also renders a real PDF inside the image to prove the report path works).
+# Pin the base by digest with  deploy/bin/aspm-web pin-images  (writes ASPM_API_PYTHON_IMAGE=python:3.12-slim@sha256:... to web.env).
+ARG PYTHON_IMAGE=python:3.12-slim
+FROM ${PYTHON_IMAGE}
+
+# libpango*, libharfbuzz-subset0, fonts: WeasyPrint (PDF reports). libpq5 + postgresql-client: the psycopg driver needs libpq (the lock
+# file pins the pure-Python psycopg, not psycopg-binary), psql is used by the one-shot identity-migrate service.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core tzdata ca-certificates \
+      libpq5 postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# 1. dependencies first (cached until a pin changes). The lock file is WP1's; pip check fails the build on any inconsistency.
+COPY backend/requirements.lock.txt /opt/aspm-pins/requirements.lock.txt
+COPY deploy/api/requirements-pdf.txt /opt/aspm-pins/requirements-pdf.txt
+RUN pip install --no-cache-dir -r /opt/aspm-pins/requirements.lock.txt \
+ && pip install --no-cache-dir -r /opt/aspm-pins/requirements-pdf.txt \
+ && pip check
+
+# 2. the project itself. Editable on purpose: aspm_api carries non-Python files (alembic.ini, migrations, sql/) next to its code.
+WORKDIR /src
+COPY pyproject.toml README.md ./
+COPY aspm ./aspm
+COPY backend ./backend
+RUN pip install --no-cache-dir --no-deps -e /src -e /src/backend \
+ && pip check
+
+COPY deploy/api/entrypoint.sh /usr/local/bin/aspm-api-entrypoint
+COPY deploy/api/migrate.sh /usr/local/bin/aspm-api-migrate
+COPY deploy/api/maintenance.sh /usr/local/bin/aspm-api-maintenance
+COPY deploy/postgres/post-migrate.sql /opt/aspm-api/post-migrate.sql
+RUN chmod 755 /usr/local/bin/aspm-api-entrypoint /usr/local/bin/aspm-api-migrate /usr/local/bin/aspm-api-maintenance
+
+WORKDIR /app
+ENV ASPM_CONFIG=/app/config/aspm.yml PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+EXPOSE 8000
+ENTRYPOINT ["/usr/local/bin/aspm-api-entrypoint"]
+CMD ["serve"]

@@ -1,0 +1,22 @@
+# ASPM tool manifest - Wazuh vulnerability pull (indexer, Wazuh 4.8+). runner: http_pull = no Docker.
+# Only vulnerability findings go to Dojo; FIM/SCA/SIEM stay in Wazuh (decision D4).
+# Implemented in aspm/pull.py. Credentials: WAZUH_INDEXER_URL, WAZUH_USER, WAZUH_PASS
+# (environment or secrets/credentials.yml; for the service: secrets/aspm.env).
+# TLS: config/aspm.yml  wazuh: {ca_cert: /path/root-ca.pem}  or  {verify_tls: false} (self-signed, weaker).
+name: wazuh
+manifest_version: 1
+cadence: 1d                    # default interval; config/aspm.yml cadence_defaults overrides it
+runner: http_pull
+limits: {timeout: 15m}
+source:
+  type: wazuh_indexer
+  index: "wazuh-states-vulnerabilities-*"
+normalize:
+  to: dojo_generic_findings_json
+profiles:
+  pull:
+    applies_to: hosts           # the asset's wazuh_agent names are what is pulled
+    env: prod
+    outputs:
+      - {file: wazuh.json, sink: defectdojo,
+         dojo_scan_type: "Generic Findings Import", test_title: "{{asset.name}}"}

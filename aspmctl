@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Day-to-day control of an ASPM installation made by ./setup.sh.
+# setup.sh links it as `aspm` into ~/.local/bin, so `aspm doctor` works from any folder.
+#   ./aspmctl <any aspm command>     e.g.  ./aspmctl doctor | assets sync | run my-app --tool trivy
+#   ./aspmctl up|down|restart|status|logs [service]|update|backup|shell|gvm-stop|help
+set -Eeuo pipefail
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"      # works through a symlink such as ~/.local/bin/aspm
+cd "$(dirname "$SELF")"
+[ -f .env ] || { echo "No .env here: run ./setup.sh first." >&2; exit 1; }
+running() { docker compose ps --status running --services 2>/dev/null | grep -qx orchestrator; }
+
+case "${1:-help}" in
+  help|-h|--help)
+    cat <<'H'
+./aspmctl up              start everything that setup.sh installed
+./aspmctl down            stop everything (data is kept)
+./aspmctl restart         restart the orchestrator (after editing config/aspm.yml or tools/)
+./aspmctl status          containers + aspm doctor
+./aspmctl logs [service]  follow logs (default: orchestrator)
+./aspmctl update          git pull, re-apply pinned versions, pull images, restart (safe to repeat)
+./aspmctl backup          dump DefectDojo and Dependency-Track databases + orchestrator state to ./backups
+./aspmctl shell           shell inside the orchestrator container
+./aspmctl catalog         list every tool you can enable (shipped + catalogue);  catalog info <tool> | catalog enable <tool>... | catalog update | catalog lint
+./aspmctl pin <tool> <v>  set the image version of an enabled catalogue tool (replaces :PIN);  pin --list shows tools still unpinned
+./aspmctl gvm-stop        stop the Greenbone stack (it is otherwise started/stopped per scan)
+Everything in one place: docs/COMMANDS.md
+./aspmctl <aspm args>     run the aspm CLI:  doctor | assets sync | schedule list | run <asset> --tool <t> | report generate ...
+H
+    ;;
+  catalog)
+    shift
+    case "${1:-menu}" in
+      menu) scripts/pycat.sh menu ;;
+      info) scripts/pycat.sh info "${2:?usage: aspmctl catalog info <tool>}" ;;
+      infolist) scripts/pycat.sh infolist ;;
+      update) scripts/pycat.sh split ;;                      # re-split catalog/manifest.yml into tools-catalog/
+      lint) scripts/pycat.sh lint ;;                         # check catalog/manifest.yml for mistakes
+      enable)
+        shift; [ $# -gt 0 ] || { echo "usage: aspmctl catalog enable <tool>..." >&2; exit 2; }
+        out=$(scripts/pycat.sh enable "$@") || true; echo "$out" | grep -E '^(ENABLED|KEPT|ERROR|WARN)' | sed 's/^/  /'
+        echo "$out" | grep '^NOTE ' | sed 's/^NOTE /  note: /' | cut -c1-220
+        for t in $(echo "$out" | awk '$1=="UNPINNED"{print $2}'); do echo "  next: aspmctl pin $t <version>"; done
+        echo "$out" | awk '$1=="SECRET"{printf "  secret needed: %s (for %s): add  %s='"'"'value'"'"'  to secrets/tools.env\n",$3,$2,$3}'
+        echo "$out" | awk '$1=="OPT"{printf "  per-asset option: %s needs %s in the product block\n",$2,$3}'
+        echo "  then: aspmctl restart, tag a Dojo product scan:<tool>, aspmctl run <asset> --tool <tool> --dry-run" ;;
+      *) echo "usage: aspmctl catalog [menu|info <tool>|infolist|update|lint|enable <tool>...]" >&2; exit 2 ;;
+    esac ;;
+  pin)
+    shift
+    if [ "${1:-}" = "--list" ] || [ $# -eq 0 ]; then
+      u=$(scripts/pycat.sh unpinned); if [ -z "$u" ]; then echo "every enabled tool has a pinned image version"; else echo "tools still using :PIN (edit with: aspmctl pin <tool> <version>):"; echo "$u" | sed 's/^/  /'; fi; exit 0
+    fi
+    [ $# -eq 2 ] || { echo "usage: aspmctl pin <tool> <version>" >&2; exit 2; }
+    ref=$(scripts/pycat.sh pin "$1" "$2" | awk '$1=="IMAGE"{print $2}') || exit 1
+    echo "image set to $ref"
+    if docker manifest inspect "$ref" >/dev/null 2>&1; then echo "  ok: the tag exists in the registry"
+    else echo "  WARNING: could not find $ref in the registry (typo, private registry, or no network). Fix with: aspmctl pin $1 <other version>"; fi
+    echo "  Use a version that is at least 2 weeks old. Then: aspmctl restart" ;;
+  up)      docker compose up -d ;;
+  down)    docker compose down ;;          # never -v: that would delete your findings
+  restart) docker compose restart orchestrator ;;
+  status)  docker compose ps; echo; "$SELF" doctor || true ;;
+  logs)    shift; docker compose logs -f --tail=100 "${1:-orchestrator}" ;;
+  shell)   if running; then docker compose exec orchestrator bash; else docker compose run --rm --no-deps orchestrator bash; fi ;;
+  update)
+    [ -d .git ] && git pull --ff-only || echo "(not a git checkout: skipping git pull)"
+    exec ./setup.sh --yes --accept-scan-policy --skip-gvm-init ;;
+  backup)
+    ts=$(date +%Y%m%d-%H%M%S); mkdir -p backups; chmod 700 backups
+    svcs=$(docker compose config --services)
+    if grep -qx postgres <<<"$svcs"; then
+      docker compose exec -T postgres pg_dump -U defectdojo defectdojo | gzip > "backups/defectdojo-$ts.sql.gz"
+      echo "DefectDojo database -> backups/defectdojo-$ts.sql.gz"
+    fi
+    if grep -qx dtrack-postgres <<<"$svcs"; then
+      docker compose exec -T dtrack-postgres pg_dump -U dtrack dtrack | gzip > "backups/dependency-track-$ts.sql.gz"
+      echo "Dependency-Track database -> backups/dependency-track-$ts.sql.gz"
+    fi
+    dd=$(grep '^ASPM_DATA_DIR=' .env | cut -d"'" -f2)
+    [ -f "$dd/state.db" ] && { cp "$dd/state.db" "backups/state-$ts.db"; echo "orchestrator state -> backups/state-$ts.db"; }
+    echo "Keep copies OFF this machine. Restore steps: docs/OPERATIONS.md" ;;
+  gvm-stop) ( cd greenbone && docker compose -f docker-compose.yml -f docker-compose.override.yml down ) ;;   # no -v
+  *)
+    if running; then
+      if [ -t 0 ]; then exec docker compose exec orchestrator aspm "$@"; else exec docker compose exec -T orchestrator aspm "$@"; fi
+    else
+      exec docker compose run --rm --no-deps orchestrator aspm "$@"
+    fi ;;
+esac

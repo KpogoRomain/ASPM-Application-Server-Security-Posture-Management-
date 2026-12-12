@@ -1,0 +1,2 @@
+# Your own certificate: put fullchain.pem and privkey.pem in deploy/web-secrets/tls/ (mounted at /certs).
+tls /certs/fullchain.pem /certs/privkey.pem

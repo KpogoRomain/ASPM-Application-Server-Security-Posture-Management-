@@ -1,0 +1,3 @@
+# test administrator credentials of the end-to-end suite (never commit, never share)
+.state/
+__pycache__/

@@ -1,0 +1,54 @@
+# ASPM global configuration. Relative paths resolve from the project root.
+# FROZEN CONFIG FOR THE TEST SUITE. Do not edit to match your own settings:
+# the tests must not depend on config/aspm.yml.
+dojo:
+  url: "http://localhost:8080"        # no trailing slash
+  token_env: DOJO_TOKEN               # env var holding the aspm-orchestrator API token
+  verify_tls: true
+
+dtrack:                               # used from phase 5
+  url: "http://localhost:8081"
+  token_env: DT_TOKEN
+
+wazuh:                                # used from phase 6d
+  indexer_url_secret: WAZUH_INDEXER_URL
+
+cadence_defaults:
+  nuclei: 3d
+  zap: 14d
+  wpscan: 7d
+  trivy: 7d
+  gvm: 14d
+  wazuh: 1d
+
+scheduler:
+  tick: 5m
+  assets_sync: 30m
+  timezone: Africa/Lome
+
+concurrency:
+  global: 2
+  per_tool: {zap: 1, gvm: 1}
+  exclusive: [[zap, gvm]]
+
+retention:
+  raw_outputs_days: 14
+  run_history_days: 180
+
+enrichment:
+  run_at: "06:00"
+
+notify:                               # TODO owner: real SMTP + addresses (open item O4)
+  smtp: {host: "smtp.example.com", port: 587, user_env: SMTP_USER, password_env: SMTP_PASSWORD}
+  sender: "aspm@example.com"
+  to: ["support@example.com"]
+
+report:
+  cadence: quarterly
+  languages: [en, fr]
+  recipients: ["executive.director@example.com", "general.director@example.com"]
+
+paths:
+  data_dir: data
+  tools_dir: tools
+  secrets_file: secrets/credentials.yml

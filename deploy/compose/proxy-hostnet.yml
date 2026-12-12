@@ -1,0 +1,10 @@
+# Added by deploy/bin/aspm-web ONLY in systemd mode (ASPM_WEB_MODE=systemd). The API is a host systemd unit bound to
+# 127.0.0.1, so the proxy shares the host network to reach it. Ports 80 and 443 are then bound by the proxy directly.
+services:
+  proxy:
+    network_mode: host
+    networks: !reset []
+    ports: !reset []
+    depends_on: !reset {}
+    environment:
+      ASPM_API_UPSTREAM: 127.0.0.1:${ASPM_API_PORT:-8000}

@@ -1,0 +1,53 @@
+# Bundled Dependency-Track 4.14 + PostgreSQL. Included when DT_MODE=bundled.
+# Other containers reach the API as http://dtrack-apiserver:8080 (inside the compose network).
+services:
+  dtrack-postgres:
+    image: ${DT_POSTGRES_IMAGE:?run ./setup.sh first}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dtrack
+      POSTGRES_USER: dtrack
+      POSTGRES_PASSWORD: ${DT_DB_PASSWORD:?run ./setup.sh first}
+    volumes:
+      - dtrack-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dtrack -d dtrack"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 768m
+
+  dtrack-apiserver:
+    image: ${DT_APISERVER_IMAGE:?run ./setup.sh first}
+    restart: unless-stopped
+    depends_on:
+      dtrack-postgres:
+        condition: service_healthy
+    environment:
+      ALPINE_DATABASE_MODE: external
+      ALPINE_DATABASE_URL: jdbc:postgresql://dtrack-postgres:5432/dtrack
+      ALPINE_DATABASE_DRIVER: org.postgresql.Driver
+      ALPINE_DATABASE_USERNAME: dtrack
+      ALPINE_DATABASE_PASSWORD: ${DT_DB_PASSWORD}
+    ports:
+      - "${DT_BIND:-127.0.0.1}:${DT_API_PORT:-8081}:8080"
+    volumes:
+      - dtrack-data:/data
+    # The JVM may use ~80% of this limit as heap. Do not go below 4g.
+    mem_limit: ${DT_API_MEM:-6g}
+
+  dtrack-frontend:
+    image: ${DT_FRONTEND_IMAGE:?run ./setup.sh first}
+    restart: unless-stopped
+    depends_on:
+      - dtrack-apiserver
+    environment:
+      # URL your BROWSER uses to reach the API server (not a container-internal name).
+      API_BASE_URL: ${DT_API_BASE_URL:-http://localhost:8081}
+    ports:
+      - "${DT_BIND:-127.0.0.1}:${DT_UI_PORT:-8082}:8080"
+    mem_limit: 256m
+
+volumes:
+  dtrack-pgdata: {}
+  dtrack-data: {}

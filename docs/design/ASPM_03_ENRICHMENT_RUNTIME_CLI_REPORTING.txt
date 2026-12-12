@@ -1,0 +1,293 @@
+=====================================================================
+ASPM HANDOFF FILE 3 OF 6: ENRICHMENT, ORCHESTRATOR RUNTIME, CLI,
+                          EXECUTIVE REPORTING
+=====================================================================
+Prerequisite: files 0, 1, 2.
+IMPLEMENTATION STATUS: section 1 (enrichment) is BUILT and verified; section 2 is partly built
+(state store, gate, retries, alerts NOT yet); section 3 CLI: see file 5 for the real command
+list (differences: `aspm runs ...`, `aspm sbom refresh`, `aspm enrich explain`); sections 5-6
+(Wazuh, report) not built yet. File 5 wins on any conflict.
+
+=====================================================================
+SECTION 1. ENRICHMENT AND PRIORITY SCORING
+=====================================================================
+1.1 PURPOSE
+Dojo Community does not compute EPSS/KEV. The orchestrator does, then
+writes results into Dojo findings through the API.
+
+1.2 DATA SOURCES [VERIFY URLs at build time]
+  EPSS : FIRST daily CSV (epss_scores-current.csv.gz) or the FIRST EPSS
+         API. Fields: cve, epss (0-1), percentile (0-1).
+  KEV  : CISA known_exploited_vulnerabilities.json
+         Fields: cveID, dateAdded, knownRansomwareCampaignUse.
+  Cache both in data/cache/ ; record fetched_at/checksum/count in the
+  feed_state table. If a refresh fails, keep the old cache and alert if
+  older than 3 days.
+
+1.3 JOB
+Runs daily at 06:00 (Africa/Lome) AND right after each import for the
+imported test:
+  1. Refresh feeds.
+  2. List ACTIVE findings via Dojo API (filter active=true, exclude
+     duplicates/false positives; page through all) including
+     vulnerability_ids (CVEs).
+  3. Compute score and band per finding.
+  4. PATCH only findings whose values changed (compare against
+     enrich_state table): epss_score, epss_percentile, known_exploited,
+     kev_date, ransomware_used, and the tag prio:pN (remove the old
+     prio tag first). Optionally store the numeric score in finding
+     custom metadata (finding_meta) [VERIFY availability].
+  Idempotent: running twice changes nothing. A finding with several
+  CVEs takes the HIGHEST resulting score.
+  Findings without CVE use the fallback formula.
+
+1.4 FORMULAS (FINAL, decisions D10-D11)
+With a CVE:
+   if CVE is in KEV:  score = 100  -> P1 always
+   else:
+     base    = CVSS / 10
+     exploit = 0.25 + 0.75 * epss_percentile      (range 0.25 .. 1.0)
+     crit    = 0.6 + 0.1 * criticality_weight     (1..5 -> 0.7 .. 1.1)
+     score   = min(100, 100 * base * exploit * crit)
+Without a CVE (ZAP, WPScan w/o CVE, Nuclei misconfig, secrets):
+     sev   = {critical:0.95, high:0.75, medium:0.50, low:0.20, info:0.05}
+     score = min(100, 100 * sev * crit)
+CVSS source: finding's cvssv3_score, else mapped from tool severity
+(critical 9.5, high 8, medium 5.5, low 2.5, info 0).
+Bands (same for both formulas):
+     >= 90  Critical  prio:p1
+     70-89  High      prio:p2
+     40-69  Medium    prio:p3
+     15-39  Low       prio:p4
+     <  15  Info      prio:p5
+GUARD RULE (final): a finding may fall at most ONE band below the
+tool's original severity (e.g. original Critical -> never below High).
+It may rise freely (e.g. KEV). P1/P2 do NOT trigger extra Dojo
+notifications (decided).
+
+Worked examples (keep as unit tests):
+  CVSS 9.8, pct 0.95, crit 4 -> 0.98*0.9625*1.0 = 94 -> P1
+  CVSS 9.8, pct 0.20, crit 4 -> 39 -> guard lifts to P2 (High)
+  CVSS 7.5, pct 0.50, crit 3 -> 0.75*0.625*0.9 = 42 -> P3
+  any KEV                    -> 100 -> P1
+  ZAP Medium, crit 5         -> 0.50*1.1 = 55 -> P3
+
+1.5 RISKS TO TEST EARLY (file 4 phase 0)
+  - Does a reimport reset EPSS/KEV fields or tags? (Post-import pass
+    fixes it, but know the behavior.)
+  - Do Dependency-Track findings arrive in Dojo with CVEs in
+    vulnerability_ids? DT has its own EPSS; scores may differ slightly
+    between DT notifications and Dojo.
+  - Performance: use filters (active=true, has CVE) and paging.
+
+=====================================================================
+SECTION 2. ORCHESTRATOR RUNTIME
+=====================================================================
+2.1 STACK (decision D27)
+Python 3.12; Typer (CLI); SQLite (state); Pydantic (validation);
+Docker SDK for Python; python-gvm (GMP); requests/httpx; PyYAML;
+Jinja2 + matplotlib + WeasyPrint (reports). Tick-loop daemon (no
+cron/Celery). Runs in a container on VM-1 with: Docker socket (direct
+access; socket proxy = improvement), data volume, read-only config and
+secrets.
+
+2.2 LAYOUT
+aspm/
+  config/aspm.yml            global settings
+  tools/*.yml                one manifest per tool (file 2)
+  secrets/credentials.yml    credential_ref lookup (read-only mount)
+  templates/report/          Jinja2 + CSS for PDFs (en/fr)
+  data/ assets.json state.db cache/ runs/<date>/<asset>/<tool>/ reports/
+  aspm/ assets.py scheduler.py runner_docker.py runner_gmp.py
+        runner_http.py pipeline.py importers.py enrich.py sbom.py
+        reports.py notify.py cli.py models.py
+
+2.3 aspm.yml
+dojo:   {url: ..., token_env: DOJO_TOKEN}
+dtrack: {url: ..., token_env: DT_TOKEN}
+wazuh:  {indexer_url_secret: WAZUH_INDEXER_URL, ...}
+cadence_defaults: {nuclei: 3d, zap: 14d, wpscan: 7d, trivy: 7d,
+                   gvm: 14d, wazuh: 1d}
+scheduler: {tick: 5m, assets_sync: 30m, timezone: Africa/Lome}
+concurrency: {global: 2, per_tool: {zap: 1, gvm: 1},
+              exclusive: [[zap, gvm]]}
+retention: {raw_outputs_days: 14, run_history_days: 180}
+enrichment: {run_at: "06:00"}
+notify: {smtp: {...}, to: [<support mailing list>]}
+report: {cadence: quarterly, languages: [en, fr],
+         recipients: [<executive director>, <general director>]}
+(Recipient addresses and SMTP settings: [OPEN], owner to provide.)
+
+2.4 SCHEDULER BEHAVIOR
+Tick every 5 minutes:
+  1. Sync assets if older than 30 min.
+  2. For each schedule entry: due = last_success + every.
+  3. Skip: not due, queued/running, outside its window, scan:off.
+  4. Queue due jobs, oldest-due first; start respecting concurrency.
+Rules:
+  - Stagger first runs with a deterministic offset from hash(asset).
+  - Missed runs: run ONCE on the next tick (no catch-up bursts).
+  - Concurrency: 2 global; max 1 ZAP; max 1 GVM; ZAP and GVM never
+    simultaneously.
+  - Retries: 2 retries with backoff (10 min, 30 min); then status
+    failed + email; job stays due for next tick.
+  - Timeouts: kill container on manifest timeout, status "timeout".
+  - System jobs: assets sync, enrichment (06:00), cleanup (daily),
+    Wazuh pull (daily), SBOM refresh (weekly with Trivy), report
+    (quarterly).
+  - GVM lifecycle: compose up, wait for feed readiness, create target
+    and task, poll, fetch report, delete task/target, compose down;
+    cleanup ALWAYS runs.
+
+2.5 STATE STORE (SQLite state.db)
+runs(id, asset, tool, profile, env, target, status
+     [queued|running|success|failed|timeout|skipped], started,
+     finished, exit_code, attempt, image_digest, tool_version,
+     raw_path, dojo_test_id, findings_total, error)
+assets_cache(name, hash, last_seen, errors)
+enrich_state(finding_id, cve_list_hash, epss, kev, score, band, updated)
+feed_state(feed, fetched_at, checksum, record_count)
+(Use WAL mode; single writer; migrations via simple version table.)
+
+2.6 ORCHESTRATOR ALERTS (email to the SAME support mailing list)
+  - scan failed after retries
+  - asset config errors
+  - job without success for > 2x its cadence (stale coverage)
+  - EPSS/KEV feed fetch failure, or feed older than 3 days
+  - Dojo, DT, Wazuh indexer or Docker unreachable
+  - data volume above 85% disk
+(Dojo/DT/Wazuh send their own finding/component/host alerts.)
+
+2.7 SECURITY
+  - Docker socket accessed directly (decision D27). IMPROVEMENT POINT:
+    use a socket proxy (e.g. tecnativa/docker-socket-proxy) limited to
+    container/image operations. Direct socket access is root-equivalent
+    on the VM; keep the orchestrator unreachable from public networks.
+  - Secrets via Docker secrets/env vars, never in repo YAML; redact in
+    logs and `config show`.
+  - Least privilege: Dojo service account, DT team API key with only
+    needed permissions (BOM upload, project access), read-only Wazuh
+    indexer user.
+  - Validate all targets before they reach any command; arg arrays only.
+  - GitHub fine-grained PAT: read-only Contents on selected repos only.
+  - Log every run's exact rendered command (secrets masked).
+
+=====================================================================
+SECTION 3. CLI (Typer): aspm <group> <command>
+=====================================================================
+(CLI interaction mode is a stated requirement; --json on list commands.)
+aspm daemon                      start scheduler loop (Compose service)
+aspm doctor                      check Dojo, DT, Wazuh, Docker, disk,
+                                 feeds, manifests, secrets
+aspm assets sync|validate|list|show <name>
+aspm schedule list|next|due
+aspm run <asset> --tool T [--profile P] [--target X] [--no-import]
+                 [--dry-run]     (dry-run prints exact commands)
+aspm runs list|show <id>|logs <id>|retry <id>
+aspm tools list|validate         (validate manifests; test-render
+                                 commands for an asset)
+aspm sbom refresh <asset>        force SBOM regeneration + DT upload
+aspm enrich run [--dry-run]|status
+aspm report generate [--period quarter|90d] [--lang en|fr|both]
+                     [--out file.pdf] [--send]
+aspm cleanup [--dry-run]
+aspm config show                 secrets redacted
+
+=====================================================================
+SECTION 4. SBOM PIPELINE
+=====================================================================
+  - Weekly (same cadence as Trivy, decision D25), for repos AND images.
+  - Trivy CycloneDX output uploaded to Dependency-Track with project
+    names "<asset>/<image>" and "<asset>/repo".
+  - Dependency-Track then monitors components continuously and
+    notifies by its own email configuration; its Dojo integration
+    exports findings to Dojo.
+  - `aspm sbom refresh <asset>` forces a refresh.
+  - WordPress assets have no SBOM (URL only).
+
+=====================================================================
+SECTION 5. WAZUH HANDLING SUMMARY
+=====================================================================
+  - Pull from indexer daily (file 2 section 8) -> Dojo Generic
+    Findings, engagement wazuh-prod, one test per server asset.
+  - FIM/SCA/SIEM stay in Wazuh. Wazuh sends email alerts to support
+    on critical file change and misconfiguration (configure in Wazuh
+    ossec.conf email_alert_level / custom rules; SMTP configured on
+    the Wazuh VM). [OPEN for implementation: exact rule levels]
+
+=====================================================================
+SECTION 6. EXECUTIVE REPORT SPECIFICATION
+=====================================================================
+6.1 GOAL
+Short plain-language PDF (4-6 pages) for the Executive Director and
+the General Director answering: How exposed are we? Are we improving?
+Where are the biggest risks? Are we covered?
+
+6.2 DELIVERY (decisions D29)
+  - QUARTERLY, plus on-demand (`aspm report generate`).
+  - BOTH English and French (two PDFs, or one per language; decide in
+    implementation, default: two separate files, same content).
+  - Emailed DIRECTLY as PDF to the Executive Director and the General
+    Director (+ saved in data/reports/). Marked "Confidential".
+  - Company colors/palette: owner has them; values [OPEN] (provide hex
+    codes and logo). Keep colors/logo/wording in separate template and
+    CSS files so changes need no code changes.
+  - Render: Jinja2 HTML -> WeasyPrint PDF; charts with matplotlib.
+
+6.3 STRUCTURE
+ p1  Executive summary: period + generation date, overall status
+     (Green/Amber/Red), five headline numbers, three auto-generated
+     plain sentences (e.g. "12 high-priority issues are open, 3 more
+     than last quarter").
+ p2  Risk overview: open findings by priority P1-P5 this period vs
+     previous; trend; number of actively exploited (KEV) open vulns.
+ p3  Remediation performance: SLA compliance %, SLA breaches, MTTR by
+     priority, opened vs closed in period, ageing buckets (>30/60/90d).
+ p4  Assets at risk: table sorted by risk (criticality, open P1/P2,
+     KEV count, SLA breaches, last scan date).
+ p5  Coverage and hygiene: per asset/tool last successful scan; failed
+     or stale scans; SBOM freshness; Wazuh agents active vs
+     disconnected. Software components (Dependency-Track): tracked
+     components, vulnerable components, top vulnerable components.
+ p6  Top 10 open risks (plain titles, asset, age, SLA status, no
+     scanner jargon). Wazuh operational alerts (counts only for the
+     period: critical FIM changes, SCA score per host).
+ App Method and glossary: how priority is calculated (in words),
+     definitions (MTTR, SLA), data freshness timestamps.
+
+6.4 METRIC DEFINITIONS
+  Open     : active, not duplicate, not false positive, not out of scope
+  MTTR     : mean of (mitigated date - discovered date) for findings
+             closed in the period, by priority band
+  SLA      : report-computed by ASPM priority from the discovery date:
+             P1 7d, P2 30d, P3 90d, P4 180d, P5 none (decision D30).
+             Dojo's own SLA (by severity) remains a secondary view.
+  SLA breach: open finding older than its SLA
+  KEV exposure: open findings with known_exploited = true
+  Coverage : % of scheduled jobs whose last success is within 2x their
+             cadence
+
+6.5 OVERALL STATUS RULE (decision D30)
+  RED   : any open KEV finding, or any P1 past its SLA
+  AMBER : any P2 past its SLA, or coverage below 90%
+  GREEN : otherwise
+
+6.6 DATA SOURCES
+  Dojo API (findings, products, dates, tags, EPSS/KEV, mitigation
+  dates); Dependency-Track API (project metrics, components, vulns);
+  Wazuh API/indexer (agent status, FIM and SCA counts, per-host SCA
+  score); orchestrator SQLite (run history for coverage).
+
+6.7 TRENDS WITHOUT DAILY SNAPSHOTS (v1)
+  Decision: daily metric snapshots are NOT built in v1 (improvement
+  point, file 4). For v1 trends, reconstruct approximate history from
+  Dojo finding dates (created/date and mitigated): count of findings
+  open at each month-end = created <= date and (not mitigated or
+  mitigated > date). Caveat: priority bands cannot be reconstructed
+  for past dates (tags change with EPSS), so historical trends are by
+  ORIGINAL SEVERITY and total counts only; label them
+  "approximate" in the report. Current-period figures use live data.
+
+=====================================================================
+END OF FILE 3
+=====================================================================

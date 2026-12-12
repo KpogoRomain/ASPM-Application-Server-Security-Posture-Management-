@@ -1,0 +1,430 @@
+[
+ {
+  "vulnId": "ECHO-57b4-e1a8-8839",
+  "source": "OSV",
+  "references": "* [https://advisory.echohq.com/cve/CVE-2026-102277](https://advisory.echohq.com/cve/CVE-2026-102277)",
+  "published": "2026-09-29T23:45:39Z",
+  "updated": "2026-11-26T00:00:06Z",
+  "severity": "UNASSIGNED",
+  "components": [
+   {
+    "authors": [],
+    "name": "brace-expansion",
+    "version": "1.1.18",
+    "classifier": "LIBRARY",
+    "purl": "pkg:npm/brace-expansion@1.1.18",
+    "purlCoordinates": "pkg:npm/brace-expansion@1.1.18",
+    "resolvedLicense": {
+     "uuid": "73a6b149-5011-4eae-93e9-f6864c4ce724",
+     "name": "MIT License",
+     "licenseId": "MIT",
+     "isOsiApproved": true,
+     "isFsfLibre": true,
+     "isDeprecatedLicenseId": false,
+     "isCustomLicense": false
+    },
+    "project": {
+     "authors": [],
+     "name": "demo-webapp/bkimminich/juice-shop",
+     "version": "latest",
+     "classifier": "CONTAINER",
+     "collectionLogic": "NONE",
+     "purl": "pkg:oci/juice-shop@sha256%3Abf5cb00387fe6dee800d8171cd99ede78a9096d59aa88875d39ad48e9558148f?arch=amd64&repository_url=index.docker.io%2Fbkimminich%2Fjuice-shop",
+     "directDependencies": "[{\"name\":\"helper-validator-identifier\",\"purl\":\"pkg:npm/%40babel/helper-validator-identifier@7.29.7\",\"uuid\":\"ed5958bc-b29a-4290-b5a1-ca51a2b7b2a1\",\"version\":\"7.29.7\",\"group\":\"@babel\",\"purlCoordinates\":...[trimmed: about 106 KB in the real payload]",
+     "uuid": "7e02e552-4762-422a-a3a5-c85cc32619f2",
+     "lastBomImport": 1796583116067,
+     "lastBomImportFormat": "CycloneDX 1.7",
+     "lastInheritedRiskScore": 441.0,
+     "lastVulnerabilityAnalysis": 1796583125245,
+     "active": true,
+     "isLatest": false
+    },
+    "lastInheritedRiskScore": 23.0,
+    "uuid": "7d1ef29d-b514-457f-a48d-9b9959c92a31",
+    "expandDependencyGraph": false,
+    "isInternal": false
+   }
+  ],
+  "uuid": "26086c8d-cc41-4ab3-b85f-d5af2242f511",
+  "aliases": [],
+  "affectedProjectCount": 0,
+  "affectedActiveProjectCount": 0,
+  "affectedInactiveProjectCount": 0
+ },
+ {
+  "vulnId": "GHSA-rg76-677x-56q9",
+  "source": "GITHUB",
+  "title": "crypto-js: Insufficient Entropy in Cryptographic Secret Generation via Vulnerable CryptoJS Dependency Chain",
+  "description": "### Summary\n\n`CryptoJS.lib.WordArray.random()` in affected versions is not a cryptographically secure random number generator. Nominal requests for 128 or 256 bits of entropy produce effective search spaces of approximately 2^39 and 2^47 possibilities \u2014 small enough to enumerate on commodity hardware.\n\nCoinspect's [Ill Bloom](https://www.coinspect.com/blog/ill-bloom-investigation/) investigation confirmed that downstream wallet applications used this function as the entropy source for BIP39 recovery phrases.\n\n**An application is affected only if it uses the vulnerable function to generate security-sensitive values.** \n\nMerely depending on `crypto-js < 4.0.0` is not sufficient to be exploitable.\n\n### Details\n\nThe affected implementation used a custom variation of George Marsaglia's Multiply-With-Carry PRNG, seeded from `Math.random()`. It was introduced in 3.1.2-4 (June 2014, commit brix/crypto-js@ff1f003) in response to issue \\#7, and was present in every 3.x release except 3.2.0 and 3.2.1. That **change was reverted in 3.3.0** because it was considered a breaking change, so projects tracking the 3.x line could resolve to newer versions that still contained the weak generator. \n\n4.0.0 replaced the generator with the platform's native cryptographic API.\n\nApplying PBKDF2, another KDF, or a cryptographic hash after the vulnerable generator does not restore missing entropy.\n\n### Proof of concept\n\nCoinspect reproduced the attack end to end:\n\n1. Reimplemented the affected `WordArray.random()` behavior.  \n2. Enumerated the feasible outputs of the underlying PRNG.  \n3. Converted candidate entropy values into valid BIP39 recovery phrases.  \n4. Derived private keys and addresses across the relevant derivation paths and networks.  \n5. Compared derived addresses against public blockchain data.  \n6. Recovered the private keys controlling funded addresses.\n\n### Impact\n\nAn attacker can enumerate the reduced output space and recover security-sensitive values generated through the affected function.\n\nCoinspect documented coordinated drain waves affecting addresses derived from vulnerable recovery phrases. As of July 13, 2026, the measured lower bound of stolen assets across the two events was approximately $5M.\n\nThe consequences are persistent:\n\n* Updating an affected library or wallet does not strengthen a previously generated secret.  \n* Importing the same recovery phrase into an updated software or hardware wallet does not remediate the issue.  \n* Previously generated secrets may remain exploitable indefinitely.  \n* Future deposits to an affected address may also be stolen.  \n* Assets may remain exposed across networks or derivation paths that have not yet shown suspicious activity.\n\n### Remediation\n\n**For projects:**\n\n1. Upgrade `crypto-js` to version `4.0.0` or later. Where possible, replace CryptoJS randomness with the native Web Crypto API or Node.js `crypto` module.  \n2. Audit direct, downstream, and transitive dependencies for versions of `crypto-js` matching `< 4.0.0`.  \n3. Determine whether `CryptoJS.lib.WordArray.random()` was used to generate any security-sensitive values.  \n4. Identify the time periods and application versions during which the vulnerable generation path was present.  \n5. Treat all long-term secrets generated through an affected path as compromised and rotate them.  \n6. Notify affected users that installing an update is insufficient when a long-term secret was generated by the vulnerable code.\n\n**For wallet users:** create a new wallet with a newly generated recovery phrase from a trustworthy source and migrate assets to addresses derived from it. Do not import the existing recovery phrase into the new wallet.\n\n### Public address checker\n\nCoinspect provides a public checker for addresses identified in the known Ill Bloom exposed-address datasets:\n\n[https://illbloom.org/](https://illbloom.org/)\n\nOnly public blockchain addresses should be entered. Users must **never enter a recovery phrase**, seed phrase, mnemonic, private key, password, or wallet backup file.\n\nA match indicates that funds controlled by the same recovery phrase may be at immediate risk. A negative result only means that the submitted address was not found in the currently published datasets.\n\n### References\n\n* Ill Bloom research site and public address checker:  \n  [https://illbloom.org/](https://illbloom.org/)  \n* Coinspect investigation overview:  \n  [https://www.coinspect.com/blog/ill-bloom-investigation/](https://www.coinspect.com/blog/ill-bloom-investigation/)  \n* CryptoJS issue \\#7 \u2014 `randomBytes is not random enough`:  \n  [https://github.com/brix/crypto-js/issues/7](https://github.com/brix/crypto-js/issues/7)  \n* Commit introducing the MWC-based implementation:  \n  [https://github.com/brix/crypto-js/commit/ff1f0032ff58aedfcc44eb6aa7b2c78207a98009](https://github.com/brix/crypto-js/commit/ff1f0032ff58aedfcc44eb6aa7b2c78207a98009)  \n* Changes between CryptoJS `3.3.0` and `4.0.0`:  \n  [https://github.com/brix/crypto-js/compare/3.3.0...4.0.0](https://github.com/brix/crypto-js/compare/3.3.0...4.0.0)  \n* Downstream `ferrumnet/bip39` fork:  \n  [https://github.com/ferrumnet/bip39](https://github.com/ferrumnet/bip39)",
+  "references": "* [https://github.com/brix/crypto-js/security/advisories/GHSA-rg76-677x-56q9](https://github.com/brix/crypto-js/security/advisories/GHSA-rg76-677x-56q9)\n* [https://github.com/brix/crypto-js/commit/b405ff597fb3ac76a7bdfbc72dca10ba1079b1d5](https://github.com/brix/crypto-js/commit/b405ff597fb3ac76a7bdfbc72dca10ba1079b1d5)\n* [https://github.com/brix/crypto-js](https://github.com/brix/crypto-js)\n* [https://www.coinspect.com/blog/ill-bloom-investigation](https://www.coinspect.com/blog/ill-bloom-investigation)",
+  "published": "2026-08-07T18:48:59Z",
+  "updated": "2026-08-07T19:10:56Z",
+  "cwes": [
+   {
+    "cweId": 331,
+    "name": "Insufficient Entropy"
+   },
+   {
+    "cweId": 334,
+    "name": "Small Space of Random Values"
+   },
+   {
+    "cweId": 338,
+    "name": "Use of Cryptographically Weak Pseudo-Random Number Generator (PRNG)"
+   }
+  ],
+  "cvssV3Vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:H",
+  "severity": "CRITICAL",
+  "components": [
+   {
+    "authors": [],
+    "name": "crypto-js",
+    "version": "3.3.0",
+    "classifier": "LIBRARY",
+    "purl": "pkg:npm/crypto-js@3.3.0",
+    "purlCoordinates": "pkg:npm/crypto-js@3.3.0",
+    "resolvedLicense": {
+     "uuid": "73a6b149-5011-4eae-93e9-f6864c4ce724",
+     "name": "MIT License",
+     "licenseId": "MIT",
+     "isOsiApproved": true,
+     "isFsfLibre": true,
+     "isDeprecatedLicenseId": false,
+     "isCustomLicense": false
+    },
+    "project": {
+     "authors": [],
+     "name": "demo-webapp/bkimminich/juice-shop",
+     "version": "latest",
+     "classifier": "CONTAINER",
+     "collectionLogic": "NONE",
+     "purl": "pkg:oci/juice-shop@sha256%3Abf5cb00387fe6dee800d8171cd99ede78a9096d59aa88875d39ad48e9558148f?arch=amd64&repository_url=index.docker.io%2Fbkimminich%2Fjuice-shop",
+     "directDependencies": "[{\"name\":\"helper-validator-identifier\",\"purl\":\"pkg:npm/%40babel/helper-validator-identifier@7.29.7\",\"uuid\":\"ed5958bc-b29a-4290-b5a1-ca51a2b7b2a1\",\"version\":\"7.29.7\",\"group\":\"@babel\",\"purlCoordinates\":...[trimmed: about 106 KB in the real payload]",
+     "uuid": "7e02e552-4762-422a-a3a5-c85cc32619f2",
+     "lastBomImport": 1796583116067,
+     "lastBomImportFormat": "CycloneDX 1.7",
+     "lastInheritedRiskScore": 441.0,
+     "lastVulnerabilityAnalysis": 1796583125245,
+     "active": true,
+     "isLatest": false
+    },
+    "lastInheritedRiskScore": 20.0,
+    "uuid": "f84e1137-c6d5-4e52-b003-496b9beedd52",
+    "expandDependencyGraph": false,
+    "isInternal": false
+   }
+  ],
+  "uuid": "6964c065-b864-4ad6-a1cd-248dc4c67fcf",
+  "aliases": [
+   {
+    "cveId": "CVE-2026-71851",
+    "ghsaId": "GHSA-rg76-677x-56q9",
+    "uuid": "ccf2e59d-ed02-4ff8-ba9b-faad43b7d600"
+   }
+  ],
+  "affectedProjectCount": 0,
+  "affectedActiveProjectCount": 0,
+  "affectedInactiveProjectCount": 0,
+  "cwe": {
+   "cweId": 331,
+   "name": "Insufficient Entropy"
+  }
+ },
+ {
+  "vulnId": "GHSA-qwph-4952-7xr6",
+  "source": "GITHUB",
+  "title": "jsonwebtoken vulnerable to signature validation bypass due to insecure default algorithm in jwt.verify()",
+  "description": "# Overview\n\nIn versions <=8.5.1 of jsonwebtoken library, lack of algorithm definition and a falsy secret or key in the `jwt.verify()` function can lead to signature validation bypass due to defaulting to the `none` algorithm for signature verification.\n\n# Am I affected?\nYou will be affected if all the following are true in the `jwt.verify()` function:\n- a token with no signature is received\n- no algorithms are specified \n- a falsy (e.g. null, false, undefined) secret or key is passed \n\n# How do I fix it?\n \nUpdate to version 9.0.0 which removes the default support for the none algorithm in the `jwt.verify()` method. \n\n# Will the fix impact my users?\n\nThere will be no impact, if you update to version 9.0.0 and you don\u2019t need to allow for the `none` algorithm. If you need 'none' algorithm, you have to explicitly specify that in `jwt.verify()` options.",
+  "references": "* [https://github.com/auth0/node-jsonwebtoken/security/advisories/GHSA-qwph-4952-7xr6](https://github.com/auth0/node-jsonwebtoken/security/advisories/GHSA-qwph-4952-7xr6)\n* [https://nvd.nist.gov/vuln/detail/CVE-2022-23540](https://nvd.nist.gov/vuln/detail/CVE-2022-23540)\n* [https://github.com/auth0/node-jsonwebtoken/commit/e1fa9dcc12054a8681db4e6373da1b30cf7016e3](https://github.com/auth0/node-jsonwebtoken/commit/e1fa9dcc12054a8681db4e6373da1b30cf7016e3)\n* [https://github.com/auth0/node-jsonwebtoken](https://github.com/auth0/node-jsonwebtoken)\n* [https://security.netapp.com/advisory/ntap-20240621-0007](https://security.netapp.com/advisory/ntap-20240621-0007)",
+  "published": "2022-12-22T03:32:59Z",
+  "updated": "2025-02-13T18:33:13Z",
+  "cwes": [
+   {
+    "cweId": 287,
+    "name": "Improper Authentication"
+   },
+   {
+    "cweId": 327,
+    "name": "Use of a Broken or Risky Cryptographic Algorithm"
+   },
+   {
+    "cweId": 347,
+    "name": "Improper Verification of Cryptographic Signature"
+   }
+  ],
+  "cvssV3Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:H/A:L",
+  "severity": "MEDIUM",
+  "components": [
+   {
+    "authors": [],
+    "name": "jsonwebtoken",
+    "version": "0.4.0",
+    "classifier": "LIBRARY",
+    "purl": "pkg:npm/jsonwebtoken@0.4.0",
+    "purlCoordinates": "pkg:npm/jsonwebtoken@0.4.0",
+    "resolvedLicense": {
+     "uuid": "73a6b149-5011-4eae-93e9-f6864c4ce724",
+     "name": "MIT License",
+     "licenseId": "MIT",
+     "isOsiApproved": true,
+     "isFsfLibre": true,
+     "isDeprecatedLicenseId": false,
+     "isCustomLicense": false
+    },
+    "project": {
+     "authors": [],
+     "name": "demo-webapp/bkimminich/juice-shop",
+     "version": "latest",
+     "classifier": "CONTAINER",
+     "collectionLogic": "NONE",
+     "purl": "pkg:oci/juice-shop@sha256%3Abf5cb00387fe6dee800d8171cd99ede78a9096d59aa88875d39ad48e9558148f?arch=amd64&repository_url=index.docker.io%2Fbkimminich%2Fjuice-shop",
+     "directDependencies": "[{\"name\":\"helper-validator-identifier\",\"purl\":\"pkg:npm/%40babel/helper-validator-identifier@7.29.7\",\"uuid\":\"ed5958bc-b29a-4290-b5a1-ca51a2b7b2a1\",\"version\":\"7.29.7\",\"group\":\"@babel\",\"purlCoordinates\":...[trimmed: about 106 KB in the real payload]",
+     "uuid": "7e02e552-4762-422a-a3a5-c85cc32619f2",
+     "lastBomImport": 1796583116067,
+     "lastBomImportFormat": "CycloneDX 1.7",
+     "lastInheritedRiskScore": 441.0,
+     "lastVulnerabilityAnalysis": 1796583125245,
+     "active": true,
+     "isLatest": false
+    },
+    "lastInheritedRiskScore": 21.0,
+    "uuid": "58a28b43-2c30-4ddb-9c4c-8267e83dd706",
+    "expandDependencyGraph": false,
+    "isInternal": false
+   }
+  ],
+  "uuid": "1745a549-6a78-48dd-8583-1ec225a3d858",
+  "aliases": [
+   {
+    "cveId": "CVE-2022-23540",
+    "ghsaId": "GHSA-qwph-4952-7xr6",
+    "uuid": "fc7a4915-5958-42b3-866f-81c1138aa814"
+   }
+  ],
+  "affectedProjectCount": 0,
+  "affectedActiveProjectCount": 0,
+  "affectedInactiveProjectCount": 0,
+  "cwe": {
+   "cweId": 287,
+   "name": "Improper Authentication"
+  }
+ },
+ {
+  "vulnId": "GHSA-rvg8-pwq2-xj7q",
+  "source": "GITHUB",
+  "title": "Out-of-bounds Read in base64url",
+  "description": "Versions of `base64url` before 3.0.0 are vulnerable to to out-of-bounds reads as it allocates uninitialized Buffers when number is passed in input on Node.js 4.x and below.\n\n\n## Recommendation\n\nUpdate to version 3.0.0 or later.",
+  "references": "* [https://github.com/brianloveswords/base64url/pull/25](https://github.com/brianloveswords/base64url/pull/25)\n* [https://github.com/brianloveswords/base64url/commit/4fbd954a0a69e9d898de2146557cc6e893e79542](https://github.com/brianloveswords/base64url/commit/4fbd954a0a69e9d898de2146557cc6e893e79542)\n* [https://hackerone.com/reports/321687](https://hackerone.com/reports/321687)\n* [https://github.com/brianloveswords/base64url](https://github.com/brianloveswords/base64url)",
+  "published": "2020-09-01T20:42:44Z",
+  "updated": "2021-09-24T20:34:56Z",
+  "cwes": [
+   {
+    "cweId": 125,
+    "name": "Out-of-bounds Read"
+   }
+  ],
+  "severity": "MEDIUM",
+  "components": [
+   {
+    "authors": [],
+    "name": "base64url",
+    "version": "0.0.6",
+    "classifier": "LIBRARY",
+    "purl": "pkg:npm/base64url@0.0.6",
+    "purlCoordinates": "pkg:npm/base64url@0.0.6",
+    "resolvedLicense": {
+     "uuid": "73a6b149-5011-4eae-93e9-f6864c4ce724",
+     "name": "MIT License",
+     "licenseId": "MIT",
+     "isOsiApproved": true,
+     "isFsfLibre": true,
+     "isDeprecatedLicenseId": false,
+     "isCustomLicense": false
+    },
+    "project": {
+     "authors": [],
+     "name": "demo-webapp/bkimminich/juice-shop",
+     "version": "latest",
+     "classifier": "CONTAINER",
+     "collectionLogic": "NONE",
+     "purl": "pkg:oci/juice-shop@sha256%3Abf5cb00387fe6dee800d8171cd99ede78a9096d59aa88875d39ad48e9558148f?arch=amd64&repository_url=index.docker.io%2Fbkimminich%2Fjuice-shop",
+     "directDependencies": "[{\"name\":\"helper-validator-identifier\",\"purl\":\"pkg:npm/%40babel/helper-validator-identifier@7.29.7\",\"uuid\":\"ed5958bc-b29a-4290-b5a1-ca51a2b7b2a1\",\"version\":\"7.29.7\",\"group\":\"@babel\",\"purlCoordinates\":...[trimmed: about 106 KB in the real payload]",
+     "uuid": "7e02e552-4762-422a-a3a5-c85cc32619f2",
+     "lastBomImport": 1796583116067,
+     "lastBomImportFormat": "CycloneDX 1.7",
+     "lastInheritedRiskScore": 441.0,
+     "lastVulnerabilityAnalysis": 1796583125245,
+     "active": true,
+     "isLatest": false
+    },
+    "lastInheritedRiskScore": 3.0,
+    "uuid": "24cb41d6-07c6-462a-a204-7c3a67addb10",
+    "expandDependencyGraph": false,
+    "isInternal": false
+   }
+  ],
+  "uuid": "5c0bcf39-7e25-4522-9f23-f6bf89389a42",
+  "aliases": [],
+  "affectedProjectCount": 0,
+  "affectedActiveProjectCount": 0,
+  "affectedInactiveProjectCount": 0,
+  "cwe": {
+   "cweId": 125,
+   "name": "Out-of-bounds Read"
+  }
+ },
+ {
+  "vulnId": "GHSA-r4jh-29pc-gfqr",
+  "source": "GITHUB",
+  "title": "basic-ftp: Uncaught exception crashes the Node.js process when a password (or resumed-download path) contains CR/LF",
+  "description": "### Summary\n\nClient.login() calls FTPContext.send() from inside the control-socket data event handler. send() throws on CR, LF or NUL, and nothing catches the throw. A password containing \\r\\n therefore raises an uncaught exception and terminates the whole Node.js process. It does not reject the returned promise. Any application that passes untrusted input as the FTP password can be crashed remotely with one request. The same pattern exists in the REST/RETR path of downloadTo() when the remote path contains control characters.\n\n### Details\n\nThe CRLF guard (FTPContext.send, src/FtpContext.ts ~L233) correctly refuses to send commands containing \\r, \\n or \\0:\n```ts\nsend(command: string) {\n    if (/[\\r\\n\\0]/.test(command)) {\n        throw new Error(`Invalid command: Contains control characters. (${command})`);\n    }\n```\n\nThat works when send() is called from handle(), because it runs inside a Promise executor and the throw becomes a rejection. But in two places send() runs inside a response handler, which is called synchronously from the socket\u2019s data event:\n\nClient.login() (src/Client.ts ~L246-248): after the server answers 331 to USER, the handler calls this.ftp.send(\"PASS \" + password). The USER command was already sent and is valid, so the password is only checked at this point. The call chain is socket.on(\"data\") \u2192 _onControlSocketData \u2192 _passToHandler \u2192 responseHandler \u2192 send() \u2192 throw. No try/catch exists anywhere in that chain, so it becomes an uncaughtException.\ndownloadTo() (src/transfer.ts ~L368-370): when startAt > 0, the initial command is REST n, which contains no user-controlled text. When the server answers 350, the handler calls config.ftp.send(\"RETR \" + config.remotePath). This remotePath was never checked before. A path with a control character throws in the data handler in the same way. (Found by code reading, not reproduced.)\n\nBecause the exception happens during data event dispatch, it can\u2019t be handled with try/catch or .catch() around client.access() or downloadTo(). The application only survives if it has a global process.on(\"uncaughtException\") handler.\n\n### Proof of concept\n\nTested on Node.js v22.22.0 against basic-ftp 6.2.2 (built from source). It uses a minimal mock FTP server on localhost:\n\n```js\nconst net = require(\"net\")\nconst ftp = require(\"basic-ftp\")\n\nconst srv = net.createServer(s => {\n  s.write(\"220 hi\\r\\n\")\n  s.on(\"data\", d => {\n    const c = d.toString()\n    if (c.startsWith(\"USER\")) s.write(\"331 pw\\r\\n\")\n    else if (c.startsWith(\"PASS\")) s.write(\"230 ok\\r\\n\")\n    else s.write(\"200 ok\\r\\n\")\n  })\n})\n\nsrv.listen(0, async () => {\n  const c = new ftp.Client(2000)\n  try {\n    await c.access({\n      host: \"127.0.0.1\",\n      port: srv.address().port,\n      user: \"bob\",\n      password: \"x\\r\\nDELE important\"   // attacker-controlled value\n    })\n  } catch (e) {\n    console.log(\"rejected:\", e.message)  // never reached\n  }\n  console.log(\"handled gracefully\")      // never reached\n  process.exit(0)\n})\n```\nResult: the process terminates with an uncaught exception and neither catch nor the final console.log runs:\n```\nError: Invalid command: Contains control characters. (PASS x\nDELE important)\n    at FTPContext.send (dist/FtpContext.js:189:19)\n    at Object.responseHandler (dist/Client.js:186:26)\n    at FTPContext._passToHandler (dist/FtpContext.js:322:24)\n    at FTPContext._onControlSocketData (dist/FtpContext.js:312:18)\n    at Socket.<anonymous> (dist/FtpContext.js:133:44)\n```\nThe server in the PoC is benign. Any normal FTP server that replies 331 to USER triggers the same crash.\n\n### Impact\n\nDenial of service (uncaught exception, process termination), CWE-248.\n\nIt affects applications that pass untrusted or user-influenced values as the FTP password, or as the remote path of a resumed download. Examples are web apps or services that let users enter their own FTP credentials, or file-transfer or backup tools driven by user-supplied paths. One request crashes the whole Node.js process and every other client it serves. It needs no authentication to the FTP server and no special server behaviour. The attacker only needs control over the string. Confidentiality and integrity are not affected, and the CRLF guard still blocks command injection.\n\nSuggested fix:\n\nIn FTPContext._passToHandler(), wrap the handler call in a try/catch that rejects the task and calls closeWithError(err).\nValidate password in login(), and remotePath in _downloadToStream(), before any I/O and reject early.",
+  "references": "* [https://github.com/patrickjuchli/basic-ftp/security/advisories/GHSA-r4jh-29pc-gfqr](https://github.com/patrickjuchli/basic-ftp/security/advisories/GHSA-r4jh-29pc-gfqr)\n* [https://github.com/patrickjuchli/basic-ftp/commit/0495b906bdf891e68806721b07b333dba65ec88e](https://github.com/patrickjuchli/basic-ftp/commit/0495b906bdf891e68806721b07b333dba65ec88e)\n* [https://github.com/patrickjuchli/basic-ftp](https://github.com/patrickjuchli/basic-ftp)\n* [https://github.com/patrickjuchli/basic-ftp/releases/tag/v6.2.3](https://github.com/patrickjuchli/basic-ftp/releases/tag/v6.2.3)",
+  "published": "2026-11-12T22:23:50Z",
+  "updated": "2026-11-12T22:30:03Z",
+  "cwes": [
+   {
+    "cweId": 248,
+    "name": "Uncaught Exception"
+   },
+   {
+    "cweId": 755,
+    "name": "Improper Handling of Exceptional Conditions"
+   }
+  ],
+  "cvssV3Vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H",
+  "severity": "MEDIUM",
+  "components": [
+   {
+    "authors": [],
+    "name": "basic-ftp",
+    "version": "5.3.1",
+    "classifier": "LIBRARY",
+    "purl": "pkg:npm/basic-ftp@5.3.1",
+    "purlCoordinates": "pkg:npm/basic-ftp@5.3.1",
+    "resolvedLicense": {
+     "uuid": "73a6b149-5011-4eae-93e9-f6864c4ce724",
+     "name": "MIT License",
+     "licenseId": "MIT",
+     "isOsiApproved": true,
+     "isFsfLibre": true,
+     "isDeprecatedLicenseId": false,
+     "isCustomLicense": false
+    },
+    "project": {
+     "authors": [],
+     "name": "demo-webapp/bkimminich/juice-shop",
+     "version": "latest",
+     "classifier": "CONTAINER",
+     "collectionLogic": "NONE",
+     "purl": "pkg:oci/juice-shop@sha256%3Abf5cb00387fe6dee800d8171cd99ede78a9096d59aa88875d39ad48e9558148f?arch=amd64&repository_url=index.docker.io%2Fbkimminich%2Fjuice-shop",
+     "directDependencies": "[{\"name\":\"helper-validator-identifier\",\"purl\":\"pkg:npm/%40babel/helper-validator-identifier@7.29.7\",\"uuid\":\"ed5958bc-b29a-4290-b5a1-ca51a2b7b2a1\",\"version\":\"7.29.7\",\"group\":\"@babel\",\"purlCoordinates\":...[trimmed: about 106 KB in the real payload]",
+     "uuid": "7e02e552-4762-422a-a3a5-c85cc32619f2",
+     "lastBomImport": 1796583116067,
+     "lastBomImportFormat": "CycloneDX 1.7",
+     "lastInheritedRiskScore": 441.0,
+     "lastVulnerabilityAnalysis": 1796583125245,
+     "active": true,
+     "isLatest": false
+    },
+    "lastInheritedRiskScore": 11.0,
+    "uuid": "def21228-d44a-4795-b04f-c0dae49b221a",
+    "expandDependencyGraph": false,
+    "isInternal": false
+   }
+  ],
+  "uuid": "0cfd746f-0da7-4d7e-a8fe-0fdf1eb8ff30",
+  "aliases": [
+   {
+    "cveId": "CVE-2026-126346",
+    "ghsaId": "GHSA-r4jh-29pc-gfqr",
+    "uuid": "240b6dfb-cd6c-4a7a-9908-3bb79752c686"
+   }
+  ],
+  "affectedProjectCount": 0,
+  "affectedActiveProjectCount": 0,
+  "affectedInactiveProjectCount": 0,
+  "cwe": {
+   "cweId": 248,
+   "name": "Uncaught Exception"
+  }
+ },
+ {
+  "vulnId": "GHSA-qwph-4952-7xr6",
+  "source": "GITHUB",
+  "title": "jsonwebtoken vulnerable to signature validation bypass due to insecure default algorithm in jwt.verify()",
+  "description": "# Overview\n\nIn versions <=8.5.1 of jsonwebtoken library, lack of algorithm definition and a falsy secret or key in the `jwt.verify()` function can lead to signature validation bypass due to defaulting to the `none` algorithm for signature verification.\n\n# Am I affected?\nYou will be affected if all the following are true in the `jwt.verify()` function:\n- a token with no signature is received\n- no algorithms are specified \n- a falsy (e.g. null, false, undefined) secret or key is passed \n\n# How do I fix it?\n \nUpdate to version 9.0.0 which removes the default support for the none algorithm in the `jwt.verify()` method. \n\n# Will the fix impact my users?\n\nThere will be no impact, if you update to version 9.0.0 and you don\u2019t need to allow for the `none` algorithm. If you need 'none' algorithm, you have to explicitly specify that in `jwt.verify()` options.",
+  "references": "* [https://github.com/auth0/node-jsonwebtoken/security/advisories/GHSA-qwph-4952-7xr6](https://github.com/auth0/node-jsonwebtoken/security/advisories/GHSA-qwph-4952-7xr6)\n* [https://nvd.nist.gov/vuln/detail/CVE-2022-23540](https://nvd.nist.gov/vuln/detail/CVE-2022-23540)\n* [https://github.com/auth0/node-jsonwebtoken/commit/e1fa9dcc12054a8681db4e6373da1b30cf7016e3](https://github.com/auth0/node-jsonwebtoken/commit/e1fa9dcc12054a8681db4e6373da1b30cf7016e3)\n* [https://github.com/auth0/node-jsonwebtoken](https://github.com/auth0/node-jsonwebtoken)\n* [https://security.netapp.com/advisory/ntap-20240621-0007](https://security.netapp.com/advisory/ntap-20240621-0007)",
+  "published": "2022-12-22T03:32:59Z",
+  "updated": "2025-02-13T18:33:13Z",
+  "cwes": [
+   {
+    "cweId": 287,
+    "name": "Improper Authentication"
+   },
+   {
+    "cweId": 327,
+    "name": "Use of a Broken or Risky Cryptographic Algorithm"
+   },
+   {
+    "cweId": 347,
+    "name": "Improper Verification of Cryptographic Signature"
+   }
+  ],
+  "cvssV3Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:H/A:L",
+  "severity": "MEDIUM",
+  "components": [
+   {
+    "authors": [],
+    "name": "jsonwebtoken",
+    "version": "0.4.0",
+    "classifier": "LIBRARY",
+    "purl": "pkg:npm/jsonwebtoken@0.4.0",
+    "purlCoordinates": "pkg:npm/jsonwebtoken@0.4.0",
+    "resolvedLicense": {
+     "uuid": "73a6b149-5011-4eae-93e9-f6864c4ce724",
+     "name": "MIT License",
+     "licenseId": "MIT",
+     "isOsiApproved": true,
+     "isFsfLibre": true,
+     "isDeprecatedLicenseId": false,
+     "isCustomLicense": false
+    },
+    "project": {
+     "authors": [],
+     "name": "demo-webapp/bkimminich/juice-shop",
+     "version": "latest",
+     "classifier": "CONTAINER",
+     "collectionLogic": "NONE",
+     "purl": "pkg:oci/juice-shop@sha256%3Abf5cb00387fe6dee800d8171cd99ede78a9096d59aa88875d39ad48e9558148f?arch=amd64&repository_url=index.docker.io%2Fbkimminich%2Fjuice-shop",
+     "directDependencies": "[{\"name\":\"helper-validator-identifier\",\"purl\":\"pkg:npm/%40babel/helper-validator-identifier@7.29.7\",\"uuid\":\"ed5958bc-b29a-4290-b5a1-ca51a2b7b2a1\",\"version\":\"7.29.7\",\"group\":\"@babel\",\"purlCoordinates\":...[trimmed: about 106 KB in the real payload]",
+     "uuid": "7e02e552-4762-422a-a3a5-c85cc32619f2",
+     "lastBomImport": 1796583116067,
+     "lastBomImportFormat": "CycloneDX 1.7",
+     "lastInheritedRiskScore": 441.0,
+     "lastVulnerabilityAnalysis": 1796583125245,
+     "active": true,
+     "isLatest": false
+    },
+    "lastInheritedRiskScore": 21.0,
+    "uuid": "58a28b43-2c30-4ddb-9c4c-8267e83dd706",
+    "expandDependencyGraph": false,
+    "isInternal": false
+   }
+  ],
+  "uuid": "1745a549-6a78-48dd-8583-1ec225a3d858",
+  "aliases": [
+   {
+    "cveId": "CVE-2022-23540",
+    "ghsaId": "GHSA-qwph-4952-7xr6",
+    "uuid": "fc7a4915-5958-42b3-866f-81c1138aa814"
+   }
+  ],
+  "affectedProjectCount": 0,
+  "affectedActiveProjectCount": 0,
+  "affectedInactiveProjectCount": 0,
+  "cwe": {
+   "cweId": 287,
+   "name": "Improper Authentication"
+  }
+ }
+]

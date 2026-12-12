@@ -1,0 +1,28 @@
+# ASPM identity maintenance: close finished lockout windows
+# Do not edit by hand: `deploy/bin/aspm-web render-units` fills the @...@ values.
+# It runs deploy/bin/aspm-web, which talks to Docker: the user needs the docker group (granted to THIS unit only, not to the API).
+[Unit]
+Description=ASPM identity maintenance: close finished lockout windows
+After=docker.service
+Wants=docker.service
+ConditionPathExists=@PROJECT@/deploy/web-secrets/api.env
+
+[Service]
+Type=oneshot
+User=@USER@
+Group=@USER@
+SupplementaryGroups=docker
+WorkingDirectory=@PROJECT@
+Environment=HOME=/tmp
+Environment=DOCKER_CONFIG=/tmp/.docker
+ExecStart=@PROJECT@/deploy/bin/aspm-web maintenance flush
+TimeoutStartSec=15min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

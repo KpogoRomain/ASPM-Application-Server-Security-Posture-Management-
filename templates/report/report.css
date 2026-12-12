@@ -1,0 +1,77 @@
+/* Layout of the executive report. Colours come from theme.css: the renderer substitutes every
+   colour variable by its hex value, so this works in every PDF engine. */
+html { font-family: "Helvetica Neue", Helvetica, Arial, "DejaVu Sans", sans-serif;
+       font-size: 9.5pt; color: var(--c-text); line-height: 1.4; }
+body { margin: 0; }
+h1 { font-size: 22pt; font-weight: normal; margin: 8pt 0 2pt 0; color: var(--c-primary); }
+h2 { font-size: 14pt; color: var(--c-primary); margin: 0 0 8pt 0; padding-bottom: 3pt;
+     border-bottom: 1.5pt solid var(--c-secondary); }
+h3 { font-size: 10.5pt; color: var(--c-secondary); margin: 14pt 0 5pt 0; }
+p  { margin: 0 0 6pt 0; }
+.page { page-break-before: always; }
+.page.first { page-break-before: auto; }
+.muted { color: var(--c-muted); }
+.small { font-size: 8pt; }
+.right { text-align: right; }
+.center { text-align: center; }
+
+/* header: logo, optional tagline, title, rule */
+.head table { width: 100%; border-collapse: collapse; }
+.head td { vertical-align: top; padding: 0; }
+.head img.logo { height: 50pt; }
+.head .values { font-size: 8pt; color: var(--c-text); padding-top: 4pt; }
+.head .values .lbl { color: var(--c-accent); }
+.head .sub { color: var(--c-muted); font-size: 9.5pt; margin-top: 2pt; }
+.head .rule { border-bottom: 1.5pt solid var(--c-secondary); margin: 8pt 0 10pt 0; }
+
+/* status banner */
+.status { padding: 10pt 14pt; margin: 8pt 0 10pt 0; color: var(--c-white); }
+.status.RED { background: var(--c-red); }
+.status.AMBER { background: var(--c-amber); color: #1F2933; }
+.status.GREEN { background: var(--c-green); }
+.status .label { font-size: 17pt; font-weight: bold; }
+.status .desc { font-size: 10pt; margin-top: 2pt; }
+.status ul { margin: 5pt 0 0 14pt; padding: 0; }
+
+/* headline numbers */
+table.cards { width: 100%; border-collapse: separate; border-spacing: 5pt 0; margin: 0 -5pt 10pt -5pt; }
+table.cards td { width: 20%; background: var(--c-light); border-top: 3pt solid var(--c-secondary);
+                 padding: 8pt 6pt; text-align: center; vertical-align: top; }
+table.cards .num { font-size: 20pt; font-weight: bold; color: var(--c-secondary); }
+table.cards .lbl { font-size: 8pt; color: var(--c-muted); margin-top: 2pt; }
+table.cards td.bad { border-top-color: var(--c-red); }
+table.cards td.bad .num { color: var(--c-red); }
+table.cards td.warn { border-top-color: var(--c-amber); }
+
+ul.sentences { margin: 0 0 8pt 14pt; padding: 0; }
+ul.sentences li { margin-bottom: 5pt; font-size: 10.5pt; }
+
+/* data tables */
+table.data { width: 100%; border-collapse: collapse; margin: 4pt 0 10pt 0; }
+table.data th { background: var(--c-secondary); color: var(--c-white); font-size: 8pt;
+                text-align: left; padding: 4pt 5pt; font-weight: bold; }
+table.data td { padding: 4pt 5pt; border-bottom: 0.5pt solid var(--c-line); vertical-align: top;
+                font-size: 8.5pt; }
+table.data tr:nth-child(even) td { background: #F7F9FB; }
+table.data th.num, table.data td.num { text-align: right; white-space: nowrap; }
+table.data tr { page-break-inside: avoid; }
+td.bad { color: var(--c-red); font-weight: bold; }
+td.ok { color: var(--c-green); font-weight: bold; }
+td.warn { color: #B87800; font-weight: bold; }
+
+.chip { display: inline-block; padding: 1pt 5pt; font-size: 7.5pt; font-weight: bold;
+        color: var(--c-white); }
+.chip.p1 { background: var(--c-p1); } .chip.p2 { background: var(--c-p2); }
+.chip.p3 { background: var(--c-p3); color: #1F2933; } .chip.p4 { background: var(--c-p4); }
+.chip.p5 { background: var(--c-p5); color: #1F2933; }
+.chip.kev { background: var(--c-red); }
+
+img.chart { width: 100%; margin: 2pt 0 4pt 0; }
+.box { background: var(--c-light); border-left: 3pt solid var(--c-secondary); padding: 7pt 10pt;
+       margin: 6pt 0 10pt 0; }
+.box.bad { border-left-color: var(--c-red); }
+.note { color: var(--c-muted); font-size: 8pt; font-style: italic; margin: 2pt 0 8pt 0; }
+dl.gloss dt { font-weight: bold; color: var(--c-secondary); margin-top: 5pt; }
+dl.gloss dd { margin: 0 0 2pt 0; }
+table.kv { border-collapse: collapse; }
+table.kv td { padding: 2pt 14pt 2pt 0; font-size: 8.5pt; }

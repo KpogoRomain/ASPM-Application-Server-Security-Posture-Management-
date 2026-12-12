@@ -1,0 +1,393 @@
+NOTE (2026-10-26): pinned versions below were verified in phase 0. The real YAML files
+are in aspm/tools/ and are authoritative; see file 5 for deviations.
+
+=====================================================================
+ASPM HANDOFF FILE 2 OF 6: TOOL MANIFESTS AND JOB PIPELINE
+=====================================================================
+Prerequisite: files 0 and 1. This file defines how every scanner is
+described and executed. Core principle: the orchestrator core has NO
+tool-specific logic. Adding a tool = adding a YAML manifest in tools/
+(plus a runner type only if it is not a plain Docker job).
+
+IMPORTANT: every flag, image tag, parser name and API name below was
+written from design-time knowledge and is marked [VERIFY] where
+version-dependent. During implementation, verify each against the
+pinned image (`<tool> -h`) and the installed DefectDojo version.
+Never use :latest; pin versions (at least 2 weeks old).
+
+---------------------------------------------------------------------
+1. MANIFEST FORMAT (manifest_version: 1)
+---------------------------------------------------------------------
+name: <tool>
+manifest_version: 1
+image: <repo>:<pinned-version>
+runner: docker | gmp | http_pull         # default docker
+limits: {cpu: "2", memory: 2g, timeout: 30m}
+ok_exit_codes: [0]                       # exit codes counted as success
+window: "01:00-05:00"                    # optional start window (Africa/Lome)
+volumes: [{name: <vol>, mount: <path>, persistent: true}]
+env: [VAR, ...]                          # resolved from secret store
+prepare: [ {args: [...]} ]               # optional steps before profiles
+profiles:
+  <profile-name>:
+    applies_to: prod_url|preprod_url|images|repo|hosts
+    env: prod | preprod
+    foreach: true|false                  # one run per list item
+    requires_tags: ["type:wordpress"]    # optional
+    steps:
+      - {name: ..., image: (optional override), args: [...]}
+    outputs:
+      - file: <name>
+        sink: defectdojo | dependency_track
+        dojo_scan_type: "<exact Dojo parser name>"
+        test_title: "{{target}}"
+hooks: {pre: <script>, post: <script>}   # optional, for odd cases
+runner http_pull (IMPLEMENTED in aspm/pull.py, wazuh only): no Docker; manifest `source: {type: wazuh_indexer, index}`; see file 5 section 15.
+Output field fail_if_json_keys (optional, list of dotted keys): the run FAILS if the JSON output has
+any of them set (e.g. wpscan: scan_aborted, vuln_api.error). wpscan ok_exit_codes = [0, 5].
+Output field empty_content (optional): text written when the tool leaves no/empty
+file (clean scan), e.g. "[]" for nuclei.jsonl, so the import still closes old findings.
+
+RULES
+- Commands are ARG ARRAYS, never shell strings (prevents injection).
+- Placeholders: {{target}}, {{out}}, {{asset.name}}, {{asset.repo_ref}},
+  {{secret.X}}, {{opts.<tool>.<key>}}. Arguments whose placeholder
+  resolves to empty are DROPPED (together with their flag).
+- Targets are validated (URL/IP/image patterns) before substitution.
+- Success = exit code in ok_exit_codes AND output file exists and is
+  non-empty. Otherwise run is "failed".
+- Record image digest and tool/template version in each run record.
+- Raw outputs live in data/runs/<date>/<asset>/<tool>/<profile>/<target-slug>/ ; /out in the
+  container maps to this folder.
+- ORCHESTRATOR-IN-DOCKER PITFALL: the orchestrator launches SIBLING
+  containers through the Docker socket (accessed directly, decision
+  D27). Bind-mount sources must be HOST paths (or a shared named
+  volume), not paths inside the orchestrator container.
+
+---------------------------------------------------------------------
+2. JOB PIPELINE
+---------------------------------------------------------------------
+prepare -> run -> collect -> import -> cleanup
+ prepare : create run dir, clone repo (Trivy repo profile), update
+           Nuclei templates, ensure Docker volumes
+ run     : Docker job with limits, timeout, global concurrency cap
+ collect : verify output file; mark run failed/timeout otherwise
+ import  : Dojo reimport or Dependency-Track BOM upload
+ cleanup : purge raw outputs older than 14 days (daily job)
+
+DEFECTDOJO IMPORT (POST /api/v2/reimport-scan/):
+  product_name        = asset name
+  engagement_name     = <tool>-<env>
+  scan_type           = dojo_scan_type from manifest
+  test_title          = {{target}}  (ONE TEST PER IMAGE/URL/REPO)
+  close_old_findings  = true
+  auto_create_context = true
+  deduplication_on_engagement = true   [VERIFY name/availability]
+  Reason for per-target tests: if one test held several images, a scan
+  of one would auto-close the others' findings.
+  If the test does not exist yet, fall back to /api/v2/import-scan/.
+
+DEPENDENCY-TRACK UPLOAD (IMPLEMENTED as POST /api/v1/bom multipart, header X-Api-Key):
+  projectName = "<asset>/<image>" or "<asset>/repo"  (decision D23)
+  projectVersion = image tag or repo_ref  (name = <asset>/<image without tag>)
+  autoCreate = true
+  DT is integrated with Dojo (DT's DefectDojo integration, configured
+  in DT; [VERIFY] it exports findings per project to a Dojo
+  product/engagement and check mapping to the same product name).
+
+---------------------------------------------------------------------
+3. tools/trivy.yml
+---------------------------------------------------------------------
+name: trivy
+manifest_version: 1
+image: aquasec/trivy:0.76.1
+limits: {cpu: "2", memory: 3g, timeout: 20m}
+volumes:
+  - {name: trivy-cache, mount: /root/.cache, persistent: true}
+env: [TRIVY_USERNAME, TRIVY_PASSWORD]      # private registries only
+profiles:
+  image:
+    applies_to: images
+    env: prod
+    foreach: true
+    steps:
+      - name: vuln-scan
+        args: [image, --scanners, vuln, --format, json,
+               --output, /out/trivy-image.json, --timeout, 15m,
+               --no-progress, "{{target}}"]
+      - name: sbom
+        args: [image, --format, cyclonedx,
+               --output, /out/sbom-image.cdx.json,
+               --no-progress, "{{target}}"]
+    outputs:
+      - {file: trivy-image.json, sink: defectdojo,
+         dojo_scan_type: "Trivy Scan", test_title: "{{target}}"}
+      - {file: sbom-image.cdx.json, sink: dependency_track,
+         project: "{{asset.name}}/{{target}}"}
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: vuln-secret-scan
+        args: [fs, --scanners, "vuln,secret", --format, json,
+               --output, /out/trivy-repo.json, --no-progress, /src]
+      - name: sbom
+        args: [fs, --format, cyclonedx, --output,
+               /out/sbom-repo.cdx.json, /src]
+    outputs:
+      - {file: trivy-repo.json, sink: defectdojo,
+         dojo_scan_type: "Trivy Scan", test_title: "repo"}
+      - {file: sbom-repo.cdx.json, sink: dependency_track,
+         project: "{{asset.name}}/repo"}
+NOTES
+- repo_clone_url is built by the orchestrator from the repo URL plus
+  the GitHub fine-grained PAT (read-only Contents). Never log it.
+  Remove the clone dir after the run. The clone step needs a shared
+  volume between steps for /src.
+- Skipped for WordPress assets (no repo/images).
+- [VERIFY] Trivy JSON secrets import via the "Trivy Scan" parser.
+- Optimization (later): generate SBOM once, then `trivy sbom` scan.
+- Persistent cache avoids re-downloading the vulnerability DB.
+
+---------------------------------------------------------------------
+4. tools/nuclei.yml
+---------------------------------------------------------------------
+name: nuclei
+manifest_version: 1
+image: projectdiscovery/nuclei:v3.11.1
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+volumes:
+  - {name: nuclei-templates, mount: /root/nuclei-templates,
+     persistent: true}
+prepare:
+  - args: [-update-templates]      # NOT -disable-update-check (it blocks the download)
+profiles:
+  passive:                    # PROD - best-effort low impact
+    applies_to: prod_url
+    env: prod
+    steps:
+      - name: scan
+        args: [-u, "{{target}}", -tags, cve,
+               -etags, "dos,fuzz,intrusive,bruteforce,oast",
+               -severity, "low,medium,high,critical",
+               -ni, -rl, "5", -c, "5", -timeout, "10", -retries, "1",
+               -jsonl, -o, /out/nuclei.jsonl,
+               -silent, -disable-update-check]
+    outputs:
+      - {file: nuclei.jsonl, sink: defectdojo,
+         dojo_scan_type: "Nuclei Scan", test_title: "{{target}}"}
+  standard:                   # PREPROD
+    applies_to: preprod_url
+    env: preprod
+    steps:
+      - name: scan
+        args: [-u, "{{target}}",
+               -tags, "cve,exposure,misconfiguration,default-login,tech",
+               -etags, dos,
+               -severity, "info,low,medium,high,critical",
+               -rl, "50", -c, "25", -timeout, "10", -retries, "1",
+               -jsonl, -o, /out/nuclei.jsonl,
+               -silent, -disable-update-check]
+    outputs:
+      - {file: nuclei.jsonl, sink: defectdojo,
+         dojo_scan_type: "Nuclei Scan", test_title: "{{target}}"}
+NOTES
+- -ni disables Interactsh so no data leaves for third-party servers.
+- "Passive" is BEST EFFORT, not a guarantee: CVE templates still send
+  probing requests, and tag exclusion depends on template authors'
+  tagging. Decision D26: start with tag filter; review which templates
+  fire in the first runs; consider a curated template-ID allowlist.
+- [VERIFY] flags (-jsonl vs -j, -ni, -etags, -rl, -c) on the pin.
+- Template updates mean results can change between runs (expected).
+
+---------------------------------------------------------------------
+5. tools/zap.yml (PREPROD ONLY, UNAUTHENTICATED, CLIENT SPIDER)
+---------------------------------------------------------------------
+name: zap
+manifest_version: 1
+image: ghcr.io/zaproxy/zaproxy:2.17.0   # recent enough for --client-spider
+limits: {cpu: "2", memory: 4g, timeout: 4h}
+ok_exit_codes: [0, 1, 2]               # 1=failures, 2=warnings
+window: "01:00-05:00"
+env: [ZAP_AUTH_USER, ZAP_AUTH_PASS]    # future authenticated profiles
+profiles:
+  full:
+    applies_to: preprod_url
+    env: preprod
+    steps:
+      - name: full-scan
+        args: [zap-full-scan.py, -t, "{{target}}",
+               -x, zap.xml, -J, zap.json,
+               --client-spider, -a, -m, "10", -T, "180", -I,
+               -z, "{{opts.zap.extra}}"]
+        workdir_mount: /zap/wrk        # {{out}} mounted writable here
+    outputs:
+      - {file: zap.xml, sink: defectdojo,
+         dojo_scan_type: "ZAP Scan", test_title: "{{target}}"}
+NOTES
+- Client Spider chosen over AJAX spider (decision D16): ZAP announced
+  on 2026-07-06 that it is the recommended spider for modern apps.
+  Packaged scans: -j = default modern spider, --client-spider = always
+  client spider, --ajax-spider = old behavior. Use --client-spider
+  explicitly. [VERIFY] with `zap-full-scan.py -h` on the pinned image.
+- It launches a real browser in the container: memory-hungry (4g
+  limit as start) and may run longer on content-rich sites; -T 180
+  caps total scan time, -m 10 caps spider time.
+- Mounted output folder must be writable by the container's "zap" user
+  (common cause of "no report generated").
+- Per-asset options (IMPLEMENTED): zap: {spider_minutes, scan_minutes, exclude, extra}.
+  exclude -> -config globalexcludeurl.url_list.url(N).regex=... via -z [VERIFY on real ZAP];
+  fallback = Automation Framework plan. Manifest placeholders accept defaults:
+  {{opts.zap.scan_minutes|180}}.
+- Authenticated scans (future): use the Automation Framework YAML plan
+  with spiderClient job (replaces spiderAjax), auth config, context.
+  Add as extra profile "full-auth" per app.
+- ZAP and GVM never run at the same time (concurrency rule).
+
+---------------------------------------------------------------------
+6. tools/wpscan.yml (PREPROD)
+---------------------------------------------------------------------
+name: wpscan
+manifest_version: 1
+image: wpscanteam/wpscan:4.1.0
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1, 2, 3, 4, 5]
+env: [WPSCAN_API_TOKEN]
+profiles:
+  standard:
+    applies_to: preprod_url
+    env: preprod
+    requires_tags: ["type:wordpress"]
+    steps:
+      - name: scan
+        args: [--url, "{{target}}", --format, json,
+               --output, /out/wpscan.json,
+               --api-token, "{{secret.WPSCAN_API_TOKEN}}",
+               --enumerate, "vp,vt,cb,dbe,u",
+               --detection-mode, mixed, --random-user-agent,
+               --throttle, "500"]
+    outputs:
+      - {file: wpscan.json, sink: defectdojo,
+         dojo_scan_type: "Wpscan", test_title: "{{target}}"}
+NOTES
+- IMPORTANT: without an API token WPScan does NOT return vulnerability
+  data for plugins/themes/core (it only lists versions). The owner
+  said he has no token and uses the free tier; the free plan needs a
+  registered account token with a small daily request quota (about 25
+  requests per day; [VERIFY] current limit). With 6-7 sites scanned
+  weekly it is probably workable, but each site can consume several
+  requests. See open item O3 in file 4.
+- Many WPScan findings have no CVE (WPVDB IDs): they use the non-CVE
+  fallback score.
+- exit codes: WPScan uses non-zero codes when vulnerabilities or
+  errors are found; keep ok list but still require non-empty output.
+- Skip assets lacking tag type:wordpress.
+
+---------------------------------------------------------------------
+7. tools/gvm.yml (HOSTS, runner: gmp)
+---------------------------------------------------------------------
+name: gvm
+manifest_version: 1
+runner: gmp
+stack:                              # Greenbone community containers
+  compose_project: greenbone
+  lifecycle: on_demand              # up before job, down after
+  readiness: feed_sync_complete
+limits: {timeout: 6h}
+window: "00:00-06:00"
+profiles:
+  full_and_fast:
+    applies_to: hosts
+    env: prod
+    foreach: false                  # all hosts of the asset in 1 target
+    gmp:
+      scan_config: "Full and fast"
+      port_list: "All IANA assigned TCP"
+      alive_test: "Consider Alive"  # when ICMP is blocked
+      report_format: xml
+      cleanup: delete_task_and_target
+    outputs:
+      - {file: gvm.xml, sink: defectdojo,
+         dojo_scan_type: "OpenVAS Parser", test_title: "{{asset.name}}"}
+NOTES
+- Flow (python-gvm): create_target -> create_task -> start_task ->
+  poll status -> get_report (XML) -> delete task and target ->
+  compose down. The cleanup/compose-down ALWAYS runs, even on failure.
+- Feed volumes persistent; the first start after a long pause waits
+  for feed sync (allow time inside the window).
+- Decision D15: runs on the main VM, so the source IP is not a true
+  outside view (limitation accepted). Improvement: a throwaway/small
+  external VPS.
+- Scan config/port list/report format names change between Greenbone
+  versions: [VERIFY] by listing them via gvm-cli on the installed
+  version. The Dojo parser name ("OpenVAS Parser") [VERIFY].
+- Requires the GVM VM-1 containers to be able to reach target hosts;
+  firewall/IDS on targets may need to allow the VM's IP.
+- Every target needs documented authorization.
+
+---------------------------------------------------------------------
+8. tools/wazuh.yml (HOSTS, runner: http_pull)
+---------------------------------------------------------------------
+name: wazuh
+manifest_version: 1
+runner: http_pull
+source:
+  type: wazuh_indexer
+  url: "{{secret.WAZUH_INDEXER_URL}}"        # Wazuh VM port 9200
+  auth: {user: "{{secret.WAZUH_USER}}", password: "{{secret.WAZUH_PASS}}"}
+  index: "wazuh-states-vulnerabilities-*"    # Wazuh 4.8+ [VERIFY]
+  query:
+    agent_filter: "agent.name in {{asset.wazuh_agents}}"
+normalize:
+  to: dojo_generic_findings_json
+  mapping:
+    title: "{{vulnerability.id}} in {{package.name}} {{package.version}}"
+    severity: vulnerability.severity
+    cvssv3_score: vulnerability.score.base
+    cve: vulnerability.id
+    description: vulnerability.description
+    component_name: package.name
+    component_version: package.version
+    references: vulnerability.reference
+profiles:
+  pull:
+    applies_to: hosts
+    env: prod
+    outputs:
+      - {file: wazuh.json, sink: defectdojo,
+         dojo_scan_type: "Generic Findings Import",
+         test_title: "{{asset.name}}"}
+NOTES
+- Only vulnerability findings go to Dojo (decisions D4, D18). FIM, SCA,
+  SIEM, XDR remain in Wazuh; Wazuh emails support by its own config.
+- Field names above follow the 4.8+ state index [VERIFY] by inspecting
+  a real document. Generic findings JSON needs fields such as title,
+  severity (Critical/High/Medium/Low/Info), description, and
+  vulnerability_ids; [VERIFY] the exact Dojo generic JSON schema.
+- The Wazuh state index holds only the CURRENT state, so reimport with
+  close_old_findings lets Dojo close findings the agent no longer
+  reports.
+- Use a read-only indexer user; firewall port 9200 to VM-1 only.
+- If Dojo's native Wazuh parser handles the 4.8+ format, it can
+  replace the normalizer.
+
+---------------------------------------------------------------------
+9. OUTPUT FORMAT / DOJO PARSER SUMMARY
+---------------------------------------------------------------------
+Trivy image/repo : Trivy JSON        -> "Trivy Scan"
+Nuclei           : JSONL             -> "Nuclei Scan"
+ZAP              : XML (and JSON)    -> "ZAP Scan"
+WPScan           : JSON              -> "Wpscan"
+GVM              : XML               -> "OpenVAS Parser"
+Wazuh            : normalized JSON   -> "Generic Findings Import"
+SBOMs            : CycloneDX JSON    -> Dependency-Track (not Dojo directly)
+All parser names are [VERIFY] against the installed Dojo (list from the
+scan_type dropdown or /api/v2/test_types/).
+
+=====================================================================
+END OF FILE 2
+=====================================================================

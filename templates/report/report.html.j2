@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<title>{{ t('meta.title') }} - {{ period_label }}</title>
+<style>
+@page {
+  size: A4; margin: 16mm 14mm 20mm 14mm;
+  @bottom-left  { content: "{{ t('meta.confidential') }} - {{ t('meta.title') }} - {{ period_label }}";
+                  font-size: 7.5pt; color: {{ theme['c-muted'] }}; }
+  @bottom-right { content: "{{ t('meta.page') }} " counter(page) " / " counter(pages);
+                  font-size: 7.5pt; color: {{ theme['c-muted'] }}; }
+}
+{{ css | safe }}
+</style>
+</head>
+<body>
+
+{# ============================ p1 Executive summary ============================ #}
+<section class="page first">
+  <div class="head">
+    <table><tr>
+      <td>{% if logo %}<img class="logo" src="{{ logo }}" alt="">{% endif %}</td>
+      <td class="right values">{% if t('meta.values') %}<span class="lbl">{{ t('meta.values_label') }}</span> : {{ t('meta.values') }}{% endif %}</td>
+    </tr></table>
+    <h1>{{ t('meta.title') }}</h1>
+    <div class="sub">{{ t('meta.subtitle') }} &middot; {{ period_label }} ({{ period_range }})</div>
+    <div class="sub">{{ generated_text }} &middot; {{ t('meta.confidential') }}</div>
+    <div class="rule"></div>
+  </div>
+
+  <h2>{{ t('sec.summary') }}</h2>
+  <div class="status {{ status_key }}">
+    <div class="label">{{ status_label }}</div>
+    <div class="desc">{{ status_desc }}</div>
+    {% if reasons %}<ul>{% for r in reasons %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+
+  <table class="cards"><tr>
+    {% for c in cards %}
+    <td class="{{ c.cls }}"><div class="num">{{ c.value }}</div><div class="lbl">{{ c.label }}</div></td>
+    {% endfor %}
+  </tr></table>
+
+  <ul class="sentences">{% for s in sentences %}<li>{{ s }}</li>{% endfor %}</ul>
+</section>
+
+{# ============================ p2 Risk overview ============================ #}
+<section class="page">
+  <h2>{{ t('sec.risk') }}</h2>
+  <h3>{{ t('risk.bands_title') }}</h3>
+  <img class="chart" src="{{ charts.bands }}" alt="">
+
+  <h3>{{ t('risk.kev_title') }}</h3>
+  {% if kev_rows %}
+  <div class="box bad">
+    <table class="data"><tr><th>{{ t('tbl.finding') }}</th><th>{{ t('tbl.asset') }}</th>
+      <th class="num">{{ t('tbl.age') }}</th><th>{{ t('tbl.deadline') }}</th></tr>
+      {% for r in kev_rows %}<tr><td>{{ r.title }}</td><td>{{ r.asset }}</td>
+        <td class="num">{{ r.age }}</td><td class="{{ r.sla_cls }}">{{ r.sla_text }}</td></tr>{% endfor %}
+    </table>
+  </div>
+  {% else %}<div class="box"><p>{{ t('risk.kev_none') }}</p></div>{% endif %}
+
+  <h3>{{ t('risk.trend_title') }} ({{ t('meta.approximate') }})</h3>
+  <img class="chart" src="{{ charts.trend }}" alt="">
+  <p>{{ trend_delta }}</p>
+  <p class="note">{{ t('risk.trend_note') }}</p>
+</section>
+
+{# ============================ p3 Remediation ============================ #}
+<section class="page">
+  <h2>{{ t('sec.remediation') }}</h2>
+  <table class="cards"><tr>
+    {% for c in rem_cards %}<td class="{{ c.cls }}"><div class="num">{{ c.value }}</div>
+      <div class="lbl">{{ c.label }}<br><span class="small">{{ c.detail }}</span></div></td>{% endfor %}
+  </tr></table>
+
+  <h3>{{ t('rem.by_band_title') }}</h3>
+  <table class="data"><tr><th>{{ t('tbl.priority') }}</th><th class="num">{{ t('tbl.open') }}</th>
+    <th class="num">{{ t('tbl.breaches') }}</th><th class="num">{{ t('tbl.sla_days') }}</th>
+    <th class="num">{{ t('tbl.fixed') }}</th><th class="num">{{ t('tbl.mttr') }}</th></tr>
+    {% for r in band_rows %}<tr><td><span class="chip p{{ r.band }}">{{ r.label }}</span></td>
+      <td class="num">{{ r.open }}</td><td class="num {{ 'bad' if r.breaches else '' }}">{{ r.breaches }}</td>
+      <td class="num">{{ r.sla }}</td><td class="num">{{ r.fixed }}</td><td class="num">{{ r.mttr }}</td></tr>{% endfor %}
+  </table>
+
+  <h3>{{ t('rem.ageing_title') }}</h3>
+  <table class="data">
+    {% for a in ageing_rows %}<tr><td>{{ a.label }}</td><td class="num">{{ a.n }}</td></tr>{% endfor %}
+  </table>
+
+  <h3>{{ t('rem.flow_title') }}</h3>
+  <img class="chart" src="{{ charts.flow }}" alt="">
+</section>
+
+{# ============================ p4 Assets at risk ============================ #}
+<section class="page">
+  <h2>{{ t('sec.assets') }}</h2>
+  <table class="data"><tr><th>{{ t('tbl.asset') }}</th><th>{{ t('tbl.criticality') }}</th>
+    <th class="num">{{ t('tbl.open') }}</th><th class="num">{{ t('tbl.p1') }}</th>
+    <th class="num">{{ t('tbl.p2') }}</th><th class="num">{{ t('tbl.kev') }}</th>
+    <th class="num">{{ t('tbl.breaches') }}</th><th>{{ t('tbl.last_scan') }}</th></tr>
+    {% for r in asset_rows %}<tr><td><b>{{ r.asset }}</b></td><td>{{ r.criticality }}</td>
+      <td class="num">{{ r.open }}</td><td class="num {{ 'bad' if r.p1 else '' }}">{{ r.p1 }}</td>
+      <td class="num">{{ r.p2 }}</td><td class="num {{ 'bad' if r.kev else '' }}">{{ r.kev }}</td>
+      <td class="num {{ 'bad' if r.breaches else '' }}">{{ r.breaches }}</td><td>{{ r.last_scan }}</td></tr>{% endfor %}
+  </table>
+</section>
+
+{# ============================ p5 Coverage and hygiene ============================ #}
+<section class="page">
+  <h2>{{ t('sec.coverage') }}</h2>
+  <h3>{{ t('cov.scans_title') }}</h3>
+  <p>{{ coverage_line }}</p>
+  {% if sbom_line %}<p>{{ sbom_line }}</p>{% endif %}
+  {% if notok_rows %}
+  <h3>{{ t('cov.not_ok_title') }}</h3>
+  <table class="data"><tr><th>{{ t('tbl.asset') }}</th><th>{{ t('tbl.tool') }}</th>
+    <th>{{ t('tbl.cadence') }}</th><th>{{ t('tbl.last_success') }}</th><th>{{ t('tbl.status') }}</th></tr>
+    {% for r in notok_rows %}<tr><td>{{ r.asset }}</td><td>{{ r.tool }}</td><td>{{ r.every }}</td>
+      <td>{{ r.last }}</td><td class="{{ r.cls }}">{{ r.state }}</td></tr>{% endfor %}
+  </table>
+  {% elif has_jobs %}<p class="ok">{{ t('cov.all_ok') }}</p>{% endif %}
+
+  <h3>{{ t('cov.failed_title') }}</h3>
+  {% if failed_rows %}
+  <table class="data"><tr><th>{{ t('tbl.asset') }}</th><th>{{ t('tbl.tool') }}</th>
+    <th class="num">{{ t('tbl.runs_failed') }}</th><th>{{ t('tbl.last_failure') }}</th></tr>
+    {% for r in failed_rows %}<tr><td>{{ r.asset }}</td><td>{{ r.tool }}</td>
+      <td class="num">{{ r.n }}</td><td>{{ r.last }}</td></tr>{% endfor %}
+  </table>
+  {% else %}<p>{{ t('cov.failed_none') }}</p>{% endif %}
+
+  <h3>{{ t('cov.dt_title') }}</h3>
+  {% if dt_rows %}
+  <table class="kv">{% for k, v in dt_rows %}<tr><td class="muted">{{ k }}</td><td><b>{{ v }}</b></td></tr>{% endfor %}</table>
+  {% else %}<p class="muted">{{ dt_text }}</p>{% endif %}
+  {% if dt_top_rows %}
+  <h3>{{ t('cov.dt_top_title') }}</h3>
+  <table class="data"><tr><th>{{ t('tbl.component') }}</th><th>{{ t('tbl.application') }}</th>
+    <th class="num">{{ t('sev.critical') }}</th><th class="num">{{ t('sev.high') }}</th>
+    <th class="num">{{ t('tbl.vulns') }}</th></tr>
+    {% for r in dt_top_rows %}<tr><td><b>{{ r.component }}</b></td><td>{{ r.project }}</td>
+      <td class="num {{ 'bad' if r.critical else '' }}">{{ r.critical }}</td>
+      <td class="num">{{ r.high }}</td><td class="num">{{ r.total }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+</section>
+
+{# ============================ p6 Top 10 ============================ #}
+<section class="page">
+  <h2>{{ t('sec.top') }}</h2>
+  <p>{{ t('top.intro') }}</p>
+  {% if top_rows %}
+  <table class="data"><tr><th>#</th><th>{{ t('tbl.finding') }}</th><th>{{ t('tbl.asset') }}</th>
+    <th>{{ t('tbl.priority') }}</th><th class="num">{{ t('tbl.age') }}</th><th>{{ t('tbl.deadline') }}</th></tr>
+    {% for r in top_rows %}<tr><td>{{ loop.index }}</td>
+      <td>{{ r.title }}{% if r.kev %} <span class="chip kev">KEV</span>{% endif %}</td><td>{{ r.asset }}</td>
+      <td><span class="chip p{{ r.band }}">{{ r.band_label }}</span></td>
+      <td class="num">{{ r.age }}</td><td class="{{ r.sla_cls }}">{{ r.sla_text }}</td></tr>{% endfor %}
+  </table>
+  {% else %}<p>{{ t('top.none') }}</p>{% endif %}
+</section>
+
+{# ============================ Appendix ============================ #}
+<section class="page">
+  <h2>{{ t('sec.method') }}</h2>
+  <h3>{{ t('method.title_priority') }}</h3><p>{{ t('method.priority_text') }}</p>
+  <h3>{{ t('method.title_status') }}</h3><p>{{ t('method.status_text') }}</p>
+  <h3>{{ t('method.title_trend') }}</h3><p>{{ t('method.trend_text') }}</p>
+  <h3>{{ t('method.title_glossary') }}</h3>
+  <dl class="gloss">{% for g in glossary %}<dt>{{ g.term }}</dt><dd>{{ g.def }}</dd>{% endfor %}</dl>
+  <h3>{{ t('method.title_fresh') }}</h3>
+  <table class="kv">{% for k, v in fresh_rows %}<tr><td class="muted">{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}</table>
+</section>
+
+</body>
+</html>

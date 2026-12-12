@@ -1,0 +1,72 @@
+ASPM PHASE 8 - EXECUTIVE REPORT: COMPLETE (steps 1 + 2 + monthly option)
+Merge into ASPM_05 (current state) when convenient. Updated 2026-10-28.
+
+BUILT
+  aspm/report_metrics.py   pure metrics (spec file 3, section 6.4-6.7)
+  aspm/report_data.py      collectors: Dojo findings, run history, Dependency-Track portfolio
+                           metrics AND top vulnerable components (step 2)
+  aspm/report_render.py    wording + charts (matplotlib) + Jinja2 HTML + WeasyPrint PDF
+  aspm/report_sample.py    deterministic sample data (--sample preview, tests)
+  aspm/report_job.py       builds the report from live data (shared by CLI and scheduler)   [step 2]
+  aspm/report_mail.py      bilingual email, one PDF per language, to report.recipients       [step 2]
+  aspm/report_schedule.py  quarterly schedule rules + the scheduled run                      [step 2]
+  aspm/report_cli.py       `aspm report generate [--send] [--to ADDR]`
+  aspm/notify.py           refactored: smtp_send() shared by alerts and the report email
+  templates/report/        html, css, theme.css (company palette), logo.png, strings.en/fr.yml
+  phase8_apply_patches.py  3 insertions in scheduler.py + 2 lines in cli.py (idempotent)
+  tests/test_report_*.py, tests/test_scheduler_report.py
+
+CONFIG (config/aspm.yml)
+  report:
+    cadence: quarterly  # quarterly (default) or monthly. Switches the schedule, the period, the
+                        # labels, the file names and the email subject. Anything else is an error.
+    languages: [en, fr]
+    recipients: ["<email>", "<email>"]   # confirmed final (O4)
+    schedule: true      # NEW. false/absent = nothing is ever emailed automatically
+    day: 2              # NEW. day of Jan/Apr/Jul/Oct (local time, scheduler.timezone). Default 2
+    run_at: "07:00"     # NEW. local time. Default 07:00
+  Email uses notify.smtp and notify.sender (same Gmail account as the alerts).
+
+DECISIONS TAKEN (confirm or change)
+  D31  --period quarter = LAST COMPLETED calendar quarter; 90d = 90 days ending today.
+  D32  Trends / "up or down by N" use ORIGINAL SEVERITY (critical+high), approximate (spec 6.7).
+  D33  Headline "Within deadline" = % of OPEN findings with an SLA that are still within it;
+       page 3 also shows % of findings FIXED in the period fixed within their SLA.
+  D34  Findings without a prio:pN tag fall back to severity (critical=P1 ... info=P5).
+  D35  Assets at risk sorted by: KEV count, open P1, SLA breaches, open P2, criticality weight.
+  D36  --out is a FOLDER; files aspm-report-<year>-Q<n>-<lang>.pdf / aspm-report-90d-<date>-<lang>.pdf
+  D37  Finding titles stay in the scanner's language (data, not wording).
+  D38  ONE email with both PDFs attached and a bilingual body (EN block then FR block), subject
+       "Confidential - ... / Confidentiel - ...". Spec said default = two separate files: kept,
+       they are two attachments of one message.
+  D39  Safe start: the first time the daemon sees report.schedule: true it only ARMS (baseline =
+       now). The first automatic report is the NEXT due date. No surprise email on install day.
+  D40  Catch-up: if the daemon was down on the due date, the report goes out when it is back,
+       until the next quarter's due date (it then covers the last completed quarter at that time).
+  D41  Failure: the scheduled run retries every 6 hours; the scheduler's existing failure alert
+       (system:report, de-duplicated 24 h) tells the support list. PDFs stay in data/reports.
+  D42  `aspm report generate --sample --send` is refused unless --to is given (sample data must
+       never reach the directors). --to sends only to that address (use it to test first).
+
+  D43  report.cadence: monthly -> period = last COMPLETED calendar month ("September 2026" /
+       "septembre 2026"), due on `day` of EVERY month, files aspm-report-2026-09-<lang>.pdf.
+       The opened/closed chart then shows the 6 months ending with that month (one month alone
+       would be a single pair of bars). `aspm report generate` defaults to the configured cadence;
+       --period quarter|month|90d still overrides it. Switching cadence needs no restart of
+       anything but the daemon, and no state change (the schedule just uses the new due dates).
+       An unknown cadence value disables the schedule and logs an error (never guesses).
+  D44  Wazuh needs no report code: its findings reach DefectDojo, so every number, the assets
+       table and the top-10 already include them. The "Wazuh not connected yet" placeholder was
+       removed. Its scheduled pull counts in scan coverage like any other job.
+
+NOT BUILT
+  Nothing outstanding for phase 8 except what the owner decides to refine after seeing real PDFs.
+
+SETUP ON VM-1
+  pip install jinja2 matplotlib weasyprint pyyaml        (also add to pyproject dependencies)
+  sudo apt install libpango-1.0-0 libpangoft2-1.0-0       [VERIFY package names on Ubuntu 24]
+  unzip the package in ~/aspm, then:  python phase8_apply_patches.py   (backs up the 2 files)
+  restart the daemon:  sudo systemctl restart aspm
+  Test mail to yourself first:  aspm report generate --period 90d --send --to YOU@domain
+  Monthly instead of quarterly: set report.cadence: monthly, restart the daemon
+  Preview without real data:    aspm report generate --sample --out /tmp/preview

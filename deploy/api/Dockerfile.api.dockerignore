@@ -1,0 +1,17 @@
+# BuildKit uses this file (next to Dockerfile.api) instead of the project's .dockerignore.
+# Only the sources and pins the API needs are ever copied into the image. In particular nothing from secrets/,
+# deploy/web-secrets/, .env, data/, backups/ or tests may enter the build context.
+*
+!pyproject.toml
+!README.md
+!aspm
+!backend
+!deploy/api/entrypoint.sh
+!deploy/api/migrate.sh
+!deploy/api/maintenance.sh
+!deploy/api/requirements-pdf.txt
+!deploy/postgres/post-migrate.sql
+**/__pycache__
+**/*.pyc
+backend/**/.venv
+backend/**/node_modules

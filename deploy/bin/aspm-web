@@ -1,0 +1,465 @@
+#!/usr/bin/env bash
+# Control of the ASPM web console services (identity database, API; the proxy is added in step B).
+# It does NOT replace ./aspmctl and does NOT touch .env: setup.sh rewrites .env (and its COMPOSE_FILE line) from a fixed
+# key list, so anything added there would disappear at the next ./aspmctl update. This script appends the web console
+# compose files to whatever COMPOSE_FILE setup.sh wrote, for its own commands only.
+#
+#   deploy/bin/aspm-web init [--mode compose|systemd]   generate secrets files (mode 600, nothing printed), keeps existing ones
+#   deploy/bin/aspm-web check-env                        validate EVERY setting and file (prints names, never values)
+#   deploy/bin/aspm-web build                            build the orchestrator image, then the API image
+#   deploy/bin/aspm-web up | stop | restart | ps | logs [service] | migrate | stats | config
+#   deploy/bin/aspm-web health                           probe database, API and proxy (prints status only)
+#   deploy/bin/aspm-web render-units [--user aspm]       write the systemd units to deploy/systemd/rendered/ (API unit in systemd mode; timers in both modes)
+#   deploy/bin/aspm-web backup [--no-verify]             dump the identity database (owner role) to backups/, prove it restores, prune old ones
+#   deploy/bin/aspm-web backup-verify FILE               restore a dump into a scratch database, run every check, drop it
+#   deploy/bin/aspm-web restore FILE [--replace]         restore a dump into an EMPTY identity database (--replace keeps the old one, renamed)
+#   deploy/bin/aspm-web maintenance flush|housekeeping|purge [--dry-run]   identity maintenance (lockout summaries / old sessions / audit retention)
+#   deploy/bin/aspm-web db-check                         identity database structure, triggers, grants (exit 0 = fine)
+#   deploy/bin/aspm-web smoke                            OK/FAIL/SKIP per item: state.db, identity db, API, certificate, WP4 selfcheck (ASPM_SMOKE_SELFCHECK=0 skips it)
+#   deploy/bin/aspm-web e2e [pytest options]             end-to-end suite against this installation (docs/ops/RUNBOOK.md, section 9)
+#   deploy/bin/aspm-web pin-images                       pull the images and write their digests to web.env
+#   deploy/bin/aspm-web verify-pdf [--freeze]            render a real PDF inside the built API image
+#   deploy/bin/aspm-web proxy-validate | proxy-ca        validate the Caddyfile / export the local CA of the `internal` TLS mode
+#
+# Modes (ASPM_WEB_MODE in deploy/web-secrets/web.env, default compose):
+#   compose  the API runs as a container next to the orchestrator container
+#   systemd  the API runs on the host as a systemd unit (daemon on the host too); the identity database and the proxy run in Docker
+#            (recommended on the owner's VM-1)
+set -Eeuo pipefail
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd "$(dirname "$SELF")/../.." && pwd)"
+cd "$ROOT"
+SD=deploy/web-secrets
+die()  { echo "aspm-web: $*" >&2; exit 1; }
+warn() { echo "aspm-web: warning: $*" >&2; }
+
+envfile_get() {  # envfile_get FILE KEY -> value (handles KEY=v, KEY='v', KEY="v"); empty if missing. Never echoes anything else.
+  local f="$1" k="$2" v
+  [ -f "$f" ] || return 0
+  v=$(sed -n "s/^${k}=//p" "$f" | head -n1)
+  v="${v#\'}"; v="${v%\'}"; v="${v#\"}"; v="${v%\"}"
+  printf '%s' "$v"
+}
+gen_hex()    { head -c 256 /dev/urandom | od -An -tx1 | tr -d ' \n' | head -c "${1:-48}"; }
+gen_fernet() { head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '\n'; }
+
+# ---- web.env knobs (non-secret) and compose file list -------------------------------------------------------------------
+if [ -f "$SD/web.env" ]; then set -a; . "$SD/web.env"; set +a; fi
+MODE="${ASPM_WEB_MODE:-compose}"
+case "$MODE" in compose|systemd) ;; *) die "ASPM_WEB_MODE must be compose or systemd";; esac
+
+compose_files() {
+  local base="" f x
+  [ -f .env ] && base=$(sed -n "s/^COMPOSE_FILE='\(.*\)'\$/\1/p" .env | head -n1)
+  [ -n "$base" ] || base="docker-compose.yml"
+  f="$base"
+  local extra="compose/postgres.yml compose/api.yml compose/proxy.yml"
+  [ "$MODE" = systemd ] && extra="$extra deploy/compose/identity-db-hostport.yml deploy/compose/proxy-hostnet.yml"
+  for x in $extra; do
+    case ":$f:" in *":$x:"*) ;; *) f="$f:$x";; esac        # never twice: setup.sh may already list them (deploy/patches/setup-sh-web.patch)
+  done
+  printf '%s' "$f"
+}
+# the SPA folder served by the proxy: the built front end when present, else a placeholder page (never written to frontend/)
+if [ -z "${ASPM_SPA_DIR:-}" ]; then
+  if [ -f frontend/dist/index.html ]; then ASPM_SPA_DIR="./frontend/dist"; else ASPM_SPA_DIR="./deploy/proxy/placeholder"; fi
+fi
+export ASPM_SPA_DIR
+dc() { COMPOSE_FILE="$(compose_files)" docker compose "$@"; }
+
+need_env() { [ -f .env ] || die "no .env here: run ./setup.sh first (the web console reuses its paths and versions)"; }
+
+cmd_init() {
+  local mode="$MODE"
+  while [ $# -gt 0 ]; do case "$1" in --mode) mode="${2:?--mode needs compose or systemd}"; shift 2;; *) die "unknown option $1";; esac; done
+  case "$mode" in compose|systemd) ;; *) die "--mode must be compose or systemd";; esac
+  umask 077
+  mkdir -p "$SD" "$SD/tls"; chmod 700 "$SD" "$SD/tls"
+  mkdir -p backups; chmod 700 backups
+  local ts; ts=$(date -u +%Y-%m-%dT%H:%MZ)
+  local host port
+  if [ "$mode" = systemd ]; then host=127.0.0.1; port=5433; else host=identity-db; port=5432; fi
+
+  if [ ! -f "$SD/identity-db.env" ]; then
+    {
+      echo "# Written by aspm-web init on $ts. SECRET (mode 600). Read by the identity-db and identity-migrate containers only."
+      echo "POSTGRES_PASSWORD=$(gen_hex 48)"
+      echo "ASPM_DB_OWNER_PASSWORD=$(gen_hex 48)"
+      echo "ASPM_DB_APP_PASSWORD=$(gen_hex 48)"
+    } > "$SD/identity-db.env"
+    echo "created $SD/identity-db.env"
+  else echo "kept    $SD/identity-db.env"; fi
+
+  if [ ! -f "$SD/api.env" ]; then
+    local app_pw; app_pw=$(envfile_get "$SD/identity-db.env" ASPM_DB_APP_PASSWORD)
+    [ -n "$app_pw" ] || die "$SD/identity-db.env has no ASPM_DB_APP_PASSWORD"
+    {
+      echo "# Written by aspm-web init on $ts. SECRET (mode 600). The ONLY secrets file the API container or unit reads."
+      echo "# Edit the empty values below with an editor on this machine. Never paste them into chat, tickets or git."
+      echo "# [VERIFY with WP3] the driver in the URL scheme must match the one installed by backend/ (psycopg 3 assumed)."
+      echo "ASPM_IDENTITY_DB_URL=postgresql+psycopg://aspm_app:${app_pw}@${host}:${port}/aspm_identity"
+      echo "ASPM_SECRET_KEY=$(gen_hex 64)"
+      echo "ASPM_TOTP_ENCRYPTION_KEYS=$(gen_fernet)"
+      echo
+      echo "# DefectDojo: a READ-ONLY user's API key (docs/ops/env.md, section Credentials). Not the orchestrator's token."
+      echo "DOJO_TOKEN="
+      echo "# Only for asset create/edit/pause from the console: a SEPARATE Maintainer user's key. Empty = asset writes disabled."
+      echo "ASPM_DOJO_WRITE_TOKEN="
+      echo "# Public address of DefectDojo as the user's browser sees it (used for links in findings). Optional."
+      echo "ASPM_DOJO_PUBLIC_URL="
+      echo "# Dependency-Track: an API key of a team that has VIEW_PORTFOLIO and VIEW_VULNERABILITY only."
+      echo "DT_TOKEN="
+      echo "# Wazuh indexer (read). Copied from .env when present; replace with a read-only user if you have one."
+      echo "WAZUH_INDEXER_URL=$(envfile_get .env WAZUH_INDEXER_URL)"
+      echo "WAZUH_USER=$(envfile_get .env WAZUH_USER)"
+      echo "WAZUH_PASS=$(envfile_get .env WAZUH_PASS)"
+      echo "# Wazuh manager API (agent status). Optional."
+      echo "WAZUH_API_URL="
+      echo "WAZUH_API_USER="
+      echo "WAZUH_API_PASS="
+      if [ "$mode" = systemd ]; then
+        echo
+        echo "# systemd mode only (the unit has no compose file to set these):"
+        echo "ASPM_CONFIG=${ROOT}/config/aspm.yml"
+        echo "ASPM_DATA_DIR=$(envfile_get .env ASPM_DATA_DIR)"
+        echo "ASPM_API_CONTRACTS_DIR=${ROOT}/contracts"
+        echo "# the proxy runs on this host: the API trusts X-Forwarded-For from it only"
+        echo "ASPM_TRUSTED_PROXIES=127.0.0.1/32"
+        echo "# the unit hides secrets/ from the API: redaction uses the API's own environment plus patterns"
+        echo "ASPM_API_REDACT_FROM_SECRETS_FILE=false"
+      fi
+    } > "$SD/api.env"
+    echo "created $SD/api.env"
+  else echo "kept    $SD/api.env"; fi
+
+  if [ ! -f "$SD/web.env" ]; then
+    {
+      echo "# Non-secret deployment settings read by deploy/bin/aspm-web (sourced as shell). Optional; defaults in docs/ops/env.md."
+      echo "ASPM_WEB_MODE=$mode"
+      echo "# Name the console is reached at. aspm.internal works with ASPM_TLS_MODE=internal (self-signed)."
+      echo "# For a real certificate use a name from a domain you own, e.g. aspm.<your-domain>, with acme or custom."
+      echo "ASPM_WEB_HOSTNAME=aspm.internal"
+      echo "# internal = self-signed local CA | acme = Let's Encrypt (also set ASPM_ACME_EMAIL) | custom = your files in deploy/web-secrets/tls/"
+      echo "ASPM_TLS_MODE=internal"
+      echo "#ASPM_ACME_EMAIL="
+      echo "#ASPM_PROXY_BIND=0.0.0.0"
+      echo "#ASPM_PROXY_MEM=128m"
+      echo "#ASPM_API_BIND=127.0.0.1"
+      echo "#ASPM_API_PORT=8000"
+      echo "#ASPM_API_MEM=640m"
+      echo "#ASPM_IDENTITY_DB_MEM=256m"
+      echo "#ASPM_IDENTITY_DB_PORT=5433"
+      echo "#ASPM_API_USER=0:0"
+      echo "# Images: run  aspm-web pin-images  to replace these with digest-pinned references."
+      echo "#ASPM_PROXY_IMAGE=caddy:2.9.1-alpine"
+      echo "#ASPM_API_PYTHON_IMAGE=python:3.12-slim"
+      echo "#ASPM_IDENTITY_DB_IMAGE=postgres:16-alpine"
+      echo "# Backups of the identity database (aspm-web backup): folder (absolute path) and how many to keep."
+      echo "#ASPM_BACKUP_DIR=${ROOT}/backups"
+      echo "#ASPM_BACKUP_KEEP=14"
+    } > "$SD/web.env"
+    echo "created $SD/web.env"
+  else echo "kept    $SD/web.env"; fi
+  chmod 600 "$SD"/*.env
+  echo "next: edit $SD/api.env (tokens), then: deploy/bin/aspm-web check && deploy/bin/aspm-web build && deploy/bin/aspm-web up"
+}
+
+cmd_check() {
+  need_env
+  command -v python3 >/dev/null || die "python3 is required for check-env"
+  ASPM_PROJECT_ROOT="$ROOT" python3 -I "$ROOT/deploy/bin/check_env.py" --mode "$MODE"
+}
+
+cmd_proxy_validate() {
+  need_env
+  dc run --rm --no-deps --entrypoint caddy proxy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+}
+
+cmd_proxy_ca() {
+  need_env
+  [ "${ASPM_TLS_MODE:-internal}" = internal ] || die "the local CA exists only with ASPM_TLS_MODE=internal"
+  local out="${1:-aspm-local-ca.crt}"
+  dc cp proxy:/data/caddy/pki/authorities/local/root.crt "$out" || die "the proxy has not created its CA yet: start it first (aspm-web up)"
+  echo "wrote $out (the PUBLIC certificate only). Import it as a trusted root in the browsers or systems that will open the console."
+}
+
+cmd_render_units() {
+  need_env
+  local user=aspm
+  while [ $# -gt 0 ]; do case "$1" in --user) user="${2:?--user needs a name}"; shift 2;; *) die "unknown option $1";; esac; done
+  id "$user" >/dev/null 2>&1 || warn "user '$user' does not exist on this machine (the units are written anyway)"
+  local out=deploy/systemd/rendered backup_dir; backup_dir=$(backup_dir)
+  mkdir -p "$out"
+  # systemd wants MemoryMax in bytes or with K, M, G suffixes (upper case)
+  fill() {  # fill TEMPLATE TARGET
+    sed -e "s#@USER@#$user#g" -e "s#@PROJECT@#$ROOT#g" -e "s#@BACKUP_DIR@#$backup_dir#g" \
+        -e "s#@DATA_DIR@#${data:-}#g" -e "s#@API_PORT@#${ASPM_API_PORT:-8000}#g" -e "s#@DB_PORT@#${ASPM_IDENTITY_DB_PORT:-5433}#g" \
+        -e "s#@API_MEM@#${ASPM_API_MEM:-640m}#g" "$1" | sed -E 's/^(MemoryMax=[0-9]+)m$/\1M/; s/^(MemoryMax=[0-9]+)g$/\1G/' > "$2"
+    grep -qE '@[A-Z_]+@' "$2" && die "unresolved placeholder left in $2"
+    return 0
+  }
+  local data=""
+  if [ "$MODE" = systemd ]; then
+    id -nG "$user" 2>/dev/null | tr ' ' '\n' | grep -qx docker && warn "user '$user' is in the docker group: the API entrypoint will refuse to start unless the unit hides the socket (it does)"
+    data=$(envfile_get .env ASPM_DATA_DIR)
+    [ -n "$data" ] || die "ASPM_DATA_DIR not found in .env"
+    fill deploy/systemd/aspm-api.service.in "$out/aspm-api.service"
+    echo "wrote $out/aspm-api.service"
+  fi
+  local u
+  for u in aspm-identity-backup aspm-maintenance-flush aspm-maintenance-housekeeping aspm-audit-purge; do
+    fill "deploy/systemd/$u.service.in" "$out/$u.service"
+    cp "deploy/systemd/$u.timer" "$out/$u.timer"
+    echo "wrote $out/$u.service and $u.timer"
+  done
+  echo "Install (details: docs/ops/web-console-install.md, step 'timers'):"
+  [ "$MODE" = systemd ] && echo "  sudo cp $out/aspm-api.service /etc/systemd/system/"
+  echo "  sudo cp $out/aspm-identity-backup.* $out/aspm-maintenance-*.* $out/aspm-audit-purge.* /etc/systemd/system/ && sudo systemctl daemon-reload"
+  [ "$MODE" = systemd ] && echo "  sudo systemctl enable --now aspm-api"
+  echo "  sudo systemctl enable --now aspm-identity-backup.timer aspm-maintenance-flush.timer aspm-maintenance-housekeeping.timer aspm-audit-purge.timer"
+}
+
+# status only; no secret is read or printed
+cmd_health() {
+  local bad=0 host="${ASPM_WEB_HOSTNAME:-aspm.internal}" bind="${ASPM_API_BIND:-127.0.0.1}" port="${ASPM_API_PORT:-8000}"
+  local hport="${ASPM_PROXY_HEALTH_PORT:-8081}" dbport="${ASPM_IDENTITY_DB_PORT:-5433}"
+  probe() {  # probe NAME URL [curl options]
+    local name="$1" url="$2"; shift 2
+    local code; code=$(curl -s --noproxy '*' -o /dev/null -m 5 -w '%{http_code}' "$@" "$url" 2>/dev/null || true)
+    if [ "$code" = 200 ]; then printf '%-12s UP\n' "$name"; else printf '%-12s DOWN (HTTP %s)\n' "$name" "${code:-000}"; bad=1; fi
+  }
+  if [ "$MODE" = systemd ]; then
+    if (exec 3<>/dev/tcp/127.0.0.1/"$dbport") 2>/dev/null; then printf '%-12s UP\n' identity-db; else printf '%-12s DOWN\n' identity-db; bad=1; fi
+  else
+    local st; st=$(dc ps --format '{{.Health}}' identity-db 2>/dev/null | head -n1)
+    if [ "$st" = healthy ]; then printf '%-12s UP\n' identity-db; else printf '%-12s DOWN (%s)\n' identity-db "${st:-not running}"; bad=1; fi
+  fi
+  probe api "http://$bind:$port/api/v1/system/health"
+  probe proxy "http://127.0.0.1:$hport/healthz"
+  probe via-proxy "https://$host/api/v1/system/health" -k --resolve "$host:${ASPM_HTTPS_PORT:-443}:127.0.0.1"
+  return "$bad"
+}
+
+backup_dir() {
+  local d="${ASPM_BACKUP_DIR:-$ROOT/backups}"
+  case "$d" in /*) ;; *) die "ASPM_BACKUP_DIR must be an absolute path";; esac
+  printf '%s' "$d"
+}
+DB_SCRIPT="${ASPM_DB_SCRIPT:-/opt/aspm-db/identity-backup.sh}"
+# run a command in the identity database container. ASPM_DB_EXEC is a TEST seam (a command prefix that replaces `docker compose exec`).
+dbx() { if [ -n "${ASPM_DB_EXEC:-}" ]; then $ASPM_DB_EXEC "$@"; else dc exec -T identity-db "$@"; fi; }
+db_up() { [ -n "${ASPM_DB_EXEC:-}" ] || dc up -d --wait --wait-timeout 120 identity-db >/dev/null; }
+
+check_sidecar() {  # check_sidecar FILE : the checksum recorded next to the dump must match
+  local f="$1"
+  if [ -f "$f.sha256" ]; then
+    (cd "$(dirname "$f")" && sha256sum -c --status "$(basename "$f").sha256") || die "$f does not match its checksum file: the dump is damaged or was changed"
+  else
+    warn "no $(basename "$f").sha256 next to the dump: integrity not checked"
+  fi
+}
+
+backup_prune() {
+  local dir="$1" keep="${ASPM_BACKUP_KEEP:-14}" n=0 f
+  case "$keep" in ''|*[!0-9]*|0) die "ASPM_BACKUP_KEEP must be a whole number of at least 1";; esac
+  for f in $(ls -1 "$dir"/identity-*.dump 2>/dev/null | sort -r); do
+    n=$((n + 1)); [ "$n" -le "$keep" ] && continue
+    rm -f "$f" "$f.sha256" "$f.manifest" && echo "pruned $(basename "$f")"
+  done
+  return 0
+}
+
+cmd_backup() {
+  need_env
+  local verify=1
+  while [ $# -gt 0 ]; do case "$1" in --no-verify) verify=0; shift;; *) die "unknown option $1";; esac; done
+  local dir f ts; dir=$(backup_dir)
+  umask 077
+  mkdir -p "$dir"; chmod 700 "$dir"
+  db_up
+  ts=$(date -u +%Y%m%d-%H%M%SZ); f="$dir/identity-$ts.dump"
+  dbx sh "$DB_SCRIPT" dump > "$f.part" || { rm -f "$f.part"; die "the dump failed (is the identity database running?)"; }
+  [ -s "$f.part" ] || { rm -f "$f.part"; die "the dump is empty"; }
+  mv "$f.part" "$f"
+  (cd "$dir" && sha256sum "$(basename "$f")" > "$(basename "$f").sha256")
+  if [ "$verify" = 1 ]; then
+    dbx sh "$DB_SCRIPT" scratch-verify < "$f" > "$f.manifest.part" || { rm -f "$f.manifest.part"; die "the dump was written ($f) but does NOT restore cleanly: do not rely on it"; }
+    mv "$f.manifest.part" "$f.manifest"
+  fi
+  backup_prune "$dir"
+  echo "identity database -> $f"
+  [ "$verify" = 1 ] && echo "restore proven in a scratch database; row counts in $(basename "$f").manifest"
+  echo "Copy it OFF this machine. Keep ASPM_TOTP_ENCRYPTION_KEYS (deploy/web-secrets/api.env) in a separate place: without it the MFA secrets in the dump cannot be read."
+}
+
+cmd_backup_verify() {
+  need_env
+  local f="${1:-}"; [ -f "$f" ] || die "usage: aspm-web backup-verify FILE"
+  f=$(readlink -f "$f")
+  check_sidecar "$f"
+  db_up
+  local counts; counts=$(dbx sh "$DB_SCRIPT" scratch-verify < "$f") || die "the dump does NOT restore cleanly"
+  if [ -f "$f.manifest" ]; then
+    if [ "$(printf '%s\n' "$counts" | sort)" = "$(sort "$f.manifest")" ]; then echo "backup-verify: ok, restores cleanly and the row counts match the manifest"
+    else die "the restored row counts differ from $(basename "$f").manifest"; fi
+  else
+    echo "backup-verify: ok, restores cleanly (no manifest to compare the row counts with)"
+  fi
+}
+
+cmd_restore() {
+  need_env
+  local f="" replace=""
+  while [ $# -gt 0 ]; do case "$1" in --replace) replace="--replace"; shift;; -*) die "unknown option $1";; *) f="$1"; shift;; esac; done
+  [ -f "$f" ] || die "usage: aspm-web restore FILE [--replace]"
+  f=$(readlink -f "$f")
+  check_sidecar "$f"
+  if [ -z "${ASPM_DB_EXEC:-}" ]; then
+    if [ "$MODE" = compose ]; then dc stop api >/dev/null 2>&1 || true; echo "the API container was stopped"
+    else warn "stop the API first: sudo systemctl stop aspm-api (the restore refuses while the API is connected)"; fi
+  fi
+  db_up
+  dbx sh "$DB_SCRIPT" restore $replace < "$f"
+  echo "Next: deploy/bin/aspm-web up   (applies migrations if the dump is older than the code, then starts the services)"
+  [ "$MODE" = systemd ] && echo "      then: sudo systemctl start aspm-api"
+  return 0
+}
+
+cmd_maintenance() {
+  need_env
+  case "${1:-}" in flush|housekeeping|purge) ;; *) die "usage: aspm-web maintenance flush|housekeeping|purge [--dry-run]";; esac
+  dc run --rm identity-maintenance "$@"
+}
+
+cmd_db_check() {  # structure, owner, triggers, behaviour (TRUNCATE/UPDATE/DELETE refused) and application-role grants; exit 0 = all fine
+  need_env
+  dbx sh "$DB_SCRIPT" check
+}
+
+cmd_smoke() {  # one OK/FAIL/SKIP line per item; no data, no secrets
+  need_env
+  command -v python3 >/dev/null || die "python3 is required for smoke"
+  local host="${ASPM_WEB_HOSTNAME:-aspm.internal}" bind="${ASPM_API_BIND:-127.0.0.1}" port="${ASPM_API_PORT:-8000}" data ca="" rc sc
+  data=$(envfile_get .env ASPM_DATA_DIR)
+  if [ "${ASPM_TLS_MODE:-internal}" = internal ]; then
+    TMPD=$(mktemp -d); trap 'rm -rf "$TMPD"' EXIT
+    dc cp proxy:/data/caddy/pki/authorities/local/root.crt "$TMPD/ca.crt" >/dev/null 2>&1 && ca="$TMPD/ca.crt"
+  fi
+  if [ "$MODE" = systemd ]; then
+    sc="bash -c 'set -a; . $ROOT/$SD/api.env; set +a; exec $ROOT/.venv/bin/python -m aspm_api.adapters.selfcheck'"
+  else
+    sc="docker compose run --rm --no-deps --entrypoint python api -m aspm_api.adapters.selfcheck"
+    export COMPOSE_FILE; COMPOSE_FILE="$(compose_files)"
+  fi
+  [ "${ASPM_SMOKE_SELFCHECK:-1}" = 0 ] && sc=""
+  set +e
+  python3 -I "$ROOT/deploy/bin/aspm_smoke.py" ${data:+--state-db "$data/state.db"} --api-url "http://$bind:$port/api/v1/system/health" \
+    --tls "$host" --connect "127.0.0.1:${ASPM_HTTPS_PORT:-443}" ${ca:+--ca-file "$ca"} \
+    --db-check "$SELF db-check" ${sc:+--selfcheck "$sc"}
+  rc=$?
+  return "$rc"
+}
+
+cmd_e2e() {  # the end-to-end suite against THIS installation; see docs/ops/RUNBOOK.md before the first run
+  need_env
+  python3 -c 'import pytest' 2>/dev/null || die "pytest is not installed for python3: sudo apt install python3-pytest   (or: python3 -m pip install --user pytest)"
+  local host="${ASPM_WEB_HOSTNAME:-aspm.internal}" data
+  data=$(envfile_get .env ASPM_DATA_DIR)
+  export ASPM_E2E_BASE_URL="${ASPM_E2E_BASE_URL:-https://$host}"
+  export ASPM_E2E_CONNECT="${ASPM_E2E_CONNECT:-127.0.0.1:${ASPM_HTTPS_PORT:-443}}"
+  [ -n "${ASPM_E2E_SETUP_TOKEN_FILE:-}" ] || export ASPM_E2E_SETUP_TOKEN_FILE="$data/bootstrap-token"
+  if [ -z "${ASPM_E2E_CA_FILE:-}" ] && [ "${ASPM_TLS_MODE:-internal}" = internal ]; then
+    TMPD=$(mktemp -d); trap 'rm -rf "$TMPD"' EXIT
+    dc cp proxy:/data/caddy/pki/authorities/local/root.crt "$TMPD/ca.crt" >/dev/null 2>&1 || die "cannot read the proxy's local CA: is the proxy running?"
+    export ASPM_E2E_CA_FILE="$TMPD/ca.crt"
+  fi
+  python3 -m pytest e2e/flow/test_edge.py e2e/flow/test_scenario.py -v "$@"
+}
+
+set_env_value() {  # set_env_value FILE KEY VALUE : replace the KEY= line (also a commented one) or append it; mode 600
+  local f="$1" k="$2" v="$3" tmp
+  tmp=$(mktemp "$f.XXXXXX")
+  awk -v k="$k" -v v="$v" 'BEGIN { done = 0 } $0 ~ ("^#?" k "=") && !done { print k "=" v; done = 1; next } { print } END { if (!done) print k "=" v }' "$f" > "$tmp"
+  chmod 600 "$tmp"; mv "$tmp" "$f"
+}
+
+cmd_pin_images() {
+  need_env
+  command -v docker >/dev/null || die "docker is required"
+  [ -f "$SD/web.env" ] || die "no $SD/web.env: run aspm-web init first"
+  local var img cur dig
+  for pair in "ASPM_PROXY_IMAGE caddy:2.9.1-alpine" "ASPM_API_PYTHON_IMAGE python:3.12-slim" \
+              "ASPM_IDENTITY_DB_IMAGE $(envfile_get .env DT_POSTGRES_IMAGE)"; do
+    var="${pair%% *}"; img="${pair#* }"
+    [ -n "$img" ] && [ "$img" != "$var" ] || img=postgres:16-alpine
+    cur=$(envfile_get "$SD/web.env" "$var")
+    [ -n "$cur" ] && img="${cur%%@*}"
+    docker pull -q "$img" >/dev/null || die "cannot pull $img"
+    dig=$(docker image inspect --format '{{index .RepoDigests 0}}' "$img")
+    case "$dig" in *@sha256:*) ;; *) die "docker reports no digest for $img";; esac
+    set_env_value "$SD/web.env" "$var" "${img}@${dig#*@}"
+    echo "pinned $var=${img}@${dig#*@}"
+  done
+  echo "Rebuild and recreate to use them:  deploy/bin/aspm-web build && deploy/bin/aspm-web up"
+}
+
+cmd_verify_pdf() {
+  need_env
+  local img; img="aspm-api:$(envfile_get .env ASPM_VERSION)"
+  docker image inspect "$img" >/dev/null 2>&1 || die "image $img not found: run aspm-web build first"
+  docker run --rm -i --read-only --tmpfs /tmp:size=64m --cap-drop ALL --network none -e MPLCONFIGDIR=/tmp/mpl \
+    --entrypoint python "$img" - "$@" < deploy/api/verify_pdf.py
+}
+
+cmd_build() {
+  need_env
+  dc build orchestrator
+  dc build api
+  cmd_verify_pdf       # a real PDF must come out of the finished image, or the build is not accepted
+}
+
+cmd_up() {
+  need_env
+  cmd_check
+  [ -f frontend/dist/index.html ] || warn "no frontend/dist/index.html: the proxy will serve a placeholder page"
+  cmd_proxy_validate
+  if [ "$MODE" = systemd ]; then
+    dc up -d --wait --wait-timeout 180 identity-db
+    dc run --rm identity-migrate
+    dc up -d --no-deps proxy
+    echo "identity database and proxy are up. The API is a systemd unit: aspm-web render-units, then sudo systemctl enable --now aspm-api"
+    echo "then: deploy/bin/aspm-web health"
+  else
+    dc up -d --wait --wait-timeout 240 api proxy
+    dc ps
+  fi
+}
+
+case "${1:-help}" in
+  init)    shift; cmd_init "$@";;
+  check|check-env) cmd_check;;
+  health)  cmd_health;;
+  render-units) shift; cmd_render_units "$@";;
+  proxy-validate) cmd_proxy_validate;;
+  proxy-ca) shift; cmd_proxy_ca "$@";;
+  backup)  shift; cmd_backup "$@";;
+  backup-verify) shift; cmd_backup_verify "$@";;
+  restore) shift; cmd_restore "$@";;
+  maintenance) shift; cmd_maintenance "$@";;
+  db-check) cmd_db_check;;
+  smoke)   cmd_smoke;;
+  e2e)     shift; cmd_e2e "$@";;
+  pin-images) cmd_pin_images;;
+  verify-pdf) shift; cmd_verify_pdf "$@";;
+  build)   cmd_build;;
+  up)      cmd_up;;
+  migrate) need_env; dc run --rm identity-migrate;;
+  stop)    need_env; dc stop proxy api identity-db 2>/dev/null || dc stop proxy identity-db;;     # never `down -v`
+  restart) need_env; if [ "$MODE" = systemd ]; then dc restart proxy; else dc restart api proxy; fi;;
+  ps)      need_env; dc ps identity-db identity-migrate api proxy;;
+  logs)    shift; need_env; dc logs -f --tail=100 "${1:-api}";;
+  stats)   need_env; docker stats --no-stream $(dc ps -q identity-db api proxy 2>/dev/null);;
+  config)  need_env; dc config --no-env-resolution;;      # without the flag Compose would print the secrets of the env files
+  help|-h|--help) sed -n '2,/^set -Eeuo/p' "$SELF" | sed '$d' | sed 's/^# \{0,1\}//';;
+  *) die "unknown command '$1' (try: deploy/bin/aspm-web help)";;
+esac

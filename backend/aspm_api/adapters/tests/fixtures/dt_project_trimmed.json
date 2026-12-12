@@ -1,0 +1,73 @@
+[
+ {
+  "authors": [],
+  "name": "demo-webapp/bkimminich/juice-shop",
+  "version": "latest",
+  "classifier": "CONTAINER",
+  "collectionLogic": "NONE",
+  "purl": "pkg:oci/juice-shop@sha256%3Aadaf6a6ca50f772dff7d2fe56972c659e81a61e0dbbe607c2b39fefd436e6153?arch=amd64&repository_url=index.docker.io%2Fbkimminich%2Fjuice-shop",
+  "directDependencies": "[{\"name\":\"helper-validator-identifier\",\"purl\":\"pkg:npm/%40babel/helper-validator-identifier@7.29.7\",\"uuid\":\"ed5958bc-b29a-4290-b5a1-ca51a2b7b2a1\",\"version\":\"7.29.7\",\"group\":\"@babel\",\"purlCoordinates\":\"pkg:npm/%40babel/helper-validator-identifier@7.29.7\",\"objectType\":\"COMPONENT\"},{\"name\":\"double-ende...[trimmed: the real value is about 106 KB of JSON inside a string]",
+  "uuid": "7e02e552-4762-422a-a3a5-c85cc32619f2",
+  "properties": [
+   {
+    "groupName": "integrations",
+    "propertyName": "defectdojo.engagementId",
+    "propertyValue": "6",
+    "propertyType": "STRING"
+   },
+   {
+    "groupName": "integrations",
+    "propertyName": "defectdojo.reimport",
+    "propertyValue": "true",
+    "propertyType": "BOOLEAN"
+   },
+   {
+    "groupName": "integrations",
+    "propertyName": "defectdojo.testTitle",
+    "propertyValue": "demo-webapp/bkimminich/juice-shop:latest",
+    "propertyType": "STRING"
+   }
+  ],
+  "tags": [],
+  "lastBomImport": 1795549674580,
+  "lastBomImportFormat": "CycloneDX 1.7",
+  "lastInheritedRiskScore": 246.0,
+  "lastVulnerabilityAnalysis": 1795703715713,
+  "active": true,
+  "isLatest": false,
+  "metrics": {
+   "critical": 7,
+   "high": 18,
+   "medium": 23,
+   "low": 2,
+   "unassigned": 3,
+   "vulnerabilities": 53,
+   "vulnerableComponents": 18,
+   "components": 552,
+   "suppressed": 0,
+   "findingsTotal": 53,
+   "findingsAudited": 0,
+   "findingsUnaudited": 53,
+   "inheritedRiskScore": 246.0,
+   "policyViolationsFail": 0,
+   "policyViolationsWarn": 0,
+   "policyViolationsInfo": 0,
+   "policyViolationsTotal": 0,
+   "policyViolationsAudited": 0,
+   "policyViolationsUnaudited": 0,
+   "policyViolationsSecurityTotal": 0,
+   "policyViolationsSecurityAudited": 0,
+   "policyViolationsSecurityUnaudited": 0,
+   "policyViolationsLicenseTotal": 0,
+   "policyViolationsLicenseAudited": 0,
+   "policyViolationsLicenseUnaudited": 0,
+   "policyViolationsOperationalTotal": 0,
+   "policyViolationsOperationalAudited": 0,
+   "policyViolationsOperationalUnaudited": 0,
+   "collectionLogic": "NONE",
+   "collectionLogicChanged": false,
+   "firstOccurrence": 1795703714628,
+   "lastOccurrence": 1796581713036
+  }
+ }
+]

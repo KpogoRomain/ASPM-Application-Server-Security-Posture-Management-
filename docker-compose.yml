@@ -1,0 +1,45 @@
+# ASPM core: the orchestrator. DefectDojo / Dependency-Track / Greenbone are added by setup.sh through
+# COMPOSE_FILE in .env (compose/*.yml), so `docker compose up -d` always starts exactly what you chose.
+# Do not run this before ./setup.sh: it creates .env, config/aspm.yml and the tokens.
+name: aspm
+
+services:
+  orchestrator:
+    build:
+      context: .
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:?run ./setup.sh first}
+        DOCKER_CLI_IMAGE: ${DOCKER_CLI_IMAGE:?run ./setup.sh first}
+    image: aspm-orchestrator:${ASPM_VERSION:?run ./setup.sh first}
+    restart: unless-stopped
+    stop_grace_period: 90s
+    # Secrets that setup.sh collected for the catalogue tools you enabled (SONAR_TOKEN, NVD_API_KEY ...). Optional file.
+    env_file:
+      - path: ./secrets/tools.env
+        required: false
+    environment:
+      TZ: ${TZ:-UTC}
+      # Credentials the scanners / integrations need. Empty = not used.
+      DOJO_TOKEN: ${DOJO_TOKEN:-}
+      DT_TOKEN: ${DT_TOKEN:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      WPSCAN_API_TOKEN: ${WPSCAN_API_TOKEN:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      WAZUH_INDEXER_URL: ${WAZUH_INDEXER_URL:-}
+      WAZUH_USER: ${WAZUH_USER:-}
+      WAZUH_PASS: ${WAZUH_PASS:-}
+      GVM_USER: ${GVM_USER:-}
+      GVM_PASS: ${GVM_PASS:-}
+      TRIVY_USERNAME: ${TRIVY_USERNAME:-}
+      TRIVY_PASSWORD: ${TRIVY_PASSWORD:-}
+    volumes:
+      - ./config:/app/config:ro
+      - ./tools:/app/tools:ro
+      - ./templates:/app/templates:ro
+      - ./secrets:/app/secrets:ro
+      # The orchestrator starts SIBLING containers through the host's Docker daemon, which resolves
+      # bind-mount paths on the HOST. So the data folder is mounted at the SAME absolute path.
+      - ${ASPM_DATA_DIR:?run ./setup.sh first}:${ASPM_DATA_DIR}
+      # SECURITY: access to the Docker socket is root-equivalent on this machine (see docs/SECURITY.md).
+      - /var/run/docker.sock:/var/run/docker.sock

@@ -1,0 +1,32 @@
+/* Report colour palette. Edit the hex values to match your organisation's brand.
+   Only lines of the form  --name: #hex;  are read (by the PDF styles AND by the charts).
+   Brand colours come first; traffic-light, priority and severity colours are semantic and
+   normally stay as they are. Replace logo.png (or logo.svg) in this folder with your own logo. */
+:root {
+  /* brand */
+  --c-primary:   #1F3A5F;   /* report title and section headings */
+  --c-secondary: #2F6F9F;   /* rule under the title, table headers, charts */
+  --c-accent:    #C62F3A;   /* small accents (the optional tagline label) */
+  /* neutrals */
+  --c-text:      #1F2933;
+  --c-muted:     #6B7785;
+  --c-light:     #EEF2F6;
+  --c-line:      #D5DCE4;
+  --c-white:     #FFFFFF;
+  /* traffic lights */
+  --c-green:     #2E9E5B;
+  --c-amber:     #E8A317;
+  --c-red:       #C62F3A;
+  /* priority bands */
+  --c-p1: #C62F3A;
+  --c-p2: #E8702A;
+  --c-p3: #E8A317;
+  --c-p4: #5B8DB8;
+  --c-p5: #A9B4BF;
+  /* severities (trend chart) */
+  --c-sev-critical: #8E1B24;
+  --c-sev-high:     #E8702A;
+  --c-sev-medium:   #E8A317;
+  --c-sev-low:      #5B8DB8;
+  --c-sev-info:     #A9B4BF;
+}

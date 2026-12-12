@@ -1,0 +1,21 @@
+# secrets and local state: NEVER commit
+.env
+.env.*
+!.env.example
+secrets/*
+!secrets/credentials.yml.example
+!secrets/.gitkeep
+dojo/extra.env
+data/
+backups/
+greenbone/
+tools/*
+!tools/.gitkeep
+tools-catalog/
+config/aspm.yml
+config/aspm.yml.bak-*
+INSTALL_SUMMARY.md
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/

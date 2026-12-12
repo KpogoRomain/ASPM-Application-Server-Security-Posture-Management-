@@ -1,0 +1,30 @@
+# ASPM tool manifest TEMPLATE. Copy to tools/<name>.yml (the file name MUST equal `name:`), then edit.
+# Files ending in .example are never loaded. See docs/ADDING_TOOLS.md and the shipped manifests next to this file.
+name: mytool
+manifest_version: 1
+cadence: 7d                         # default scan interval for this tool (config/aspm.yml cadence_defaults wins)
+image: "example/mytool:1.2.3"       # REAL pinned tag (or @sha256 digest). "latest" is rejected.
+runner: docker                      # docker (this template) | gmp | http_pull (special runners, see docs)
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]                  # add the codes your tool returns when it FINDS something (often 1)
+# window: "01:00-05:00"             # optional: only start inside this local-time window
+# forbidden_tags: ["type:wordpress"]  # optional: never run on assets with these tags
+# env: [MYTOOL_API_KEY]             # optional: secret names passed into the container (from .env / secrets file)
+# volumes:                          # optional persistent cache (named Docker volume)
+#   - {name: mytool-cache, mount: /root/.cache, persistent: true}
+
+profiles:
+  scan:                             # profile name: your choice (a tool can have several, e.g. prod / preprod)
+    applies_to: prod_url            # prod_url | preprod_url | repo | images | hosts
+    env: prod                       # prod | preprod  -> Dojo engagement "<tool>-<env>"
+    foreach: true                   # one run per target when the asset lists several (images, hosts)
+    # requires_tags: ["type:wordpress"]   # optional: only for assets carrying these tags
+    steps:
+      - name: scan
+        args: ["-u", "{{target}}", "-o", "/out/result.json"]     # /out = this run's output folder
+    outputs:
+      - file: result.json
+        sink: defectdojo
+        dojo_scan_type: "Generic Findings Import"   # EXACT scan-type name from DefectDojo's import dropdown
+        test_title: "{{target}}"                    # one Dojo test per target
+        empty_content: "{}"                         # written if the tool leaves no file on a clean scan

@@ -1,0 +1,75 @@
+{
+  "version": "1.2.6",
+  "api_errors": [
+    {
+      "code": "VALIDATION_ERROR",
+      "http": 422
+    },
+    {
+      "code": "UNAUTHENTICATED",
+      "http": 401
+    },
+    {
+      "code": "MFA_REQUIRED",
+      "http": 401
+    },
+    {
+      "code": "FORBIDDEN",
+      "http": 403
+    },
+    {
+      "code": "NOT_FOUND",
+      "http": 404
+    },
+    {
+      "code": "CONFLICT",
+      "http": 409
+    },
+    {
+      "code": "SCAN_POLICY_VIOLATION",
+      "http": 422,
+      "details_codes": [
+        "ASSET_INVALID",
+        "ASSET_PAUSED",
+        "TOOL_UNKNOWN",
+        "TOOL_NOT_ENABLED",
+        "PROFILE_NOT_ALLOWED",
+        "TARGET_INVALID",
+        "TARGET_REQUIRED",
+        "AUTHORIZATION_REQUIRED",
+        "AUTHORIZATION_EXPIRED"
+      ]
+    },
+    {
+      "code": "RATE_LIMITED",
+      "http": 429
+    },
+    {
+      "code": "UPSTREAM_UNAVAILABLE",
+      "http": 502
+    },
+    {
+      "code": "FEATURE_DISABLED",
+      "http": 501
+    },
+    {
+      "code": "INTERNAL_ERROR",
+      "http": 500
+    }
+  ],
+  "request_rejection_codes_to_api": {
+    "ASSET_NOT_FOUND": "NOT_FOUND",
+    "DUPLICATE": "CONFLICT",
+    "*": "SCAN_POLICY_VIOLATION"
+  },
+  "scan_error_codes": [
+    "STEP_FAILED",
+    "TIMEOUT",
+    "INTERRUPTED",
+    "IMPORT_FAILED",
+    "UPSTREAM",
+    "UNEXPECTED",
+    "REJECTED",
+    "EXPIRED"
+  ]
+}

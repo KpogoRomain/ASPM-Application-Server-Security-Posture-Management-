@@ -1,0 +1,183 @@
+# ASPM web console: the API (FastAPI) and the one-shot identity migration job.
+# Decision 8: sibling container, same image lineage as the orchestrator, SAME data directory at the SAME absolute path,
+# and NO Docker socket. The daemon stays the only executor of scans (decision 1).
+#
+# Not usable on its own and never listed in .env's COMPOSE_FILE (setup.sh rewrites that line). Use deploy/bin/aspm-web,
+# which appends compose/postgres.yml and compose/api.yml to the list setup.sh wrote. Reference: docs/ops/env.md.
+x-aspm-logging: &aspm-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  identity-migrate:
+    # One-shot: migrations as aspm_owner, then grants for aspm_app, then verification. Exits 0 or fails the start.
+    image: aspm-api:${ASPM_VERSION:?run ./setup.sh first}
+    pull_policy: never                    # built by `aspm-web build`; a missing image must fail loudly, not be pulled
+    entrypoint: ["/usr/local/bin/aspm-api-migrate"]
+    restart: "no"
+    depends_on:
+      identity-db:
+        condition: service_healthy
+    env_file:
+      - path: ./deploy/web-secrets/identity-db.env       # ASPM_DB_OWNER_PASSWORD (this job only)
+        required: true
+      - path: ./deploy/web-secrets/api.env               # ASPM_IDENTITY_DB_URL, ASPM_SECRET_KEY, ASPM_TOTP_ENCRYPTION_KEYS
+        required: true
+    environment:
+      TZ: UTC
+      ASPM_CONFIG: /app/config/aspm.yml
+      ASPM_DATA_DIR: ${ASPM_DATA_DIR:?run ./setup.sh first}
+      # whatever host api.env names (127.0.0.1 in systemd mode), this job reaches the database over the private network
+      ASPM_DB_HOSTPORT: identity-db:5432
+    networks:
+      - identity
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *aspm-logging
+
+  identity-maintenance:
+    # One-shot, started on demand by `aspm-web maintenance flush|purge` (and by the systemd timers). Never part of `up`.
+    # purge runs with the database OWNER role (CONTRACTS 1.2.4); flush with the application role. The script decides.
+    profiles: ["tools"]
+    image: aspm-api:${ASPM_VERSION:?run ./setup.sh first}
+    pull_policy: never
+    entrypoint: ["/usr/local/bin/aspm-api-maintenance"]
+    restart: "no"
+    depends_on:
+      identity-db:
+        condition: service_healthy
+    env_file:
+      - path: ./deploy/web-secrets/identity-db.env
+        required: true
+      - path: ./deploy/web-secrets/api.env
+        required: true
+    environment:
+      TZ: UTC
+      ASPM_CONFIG: /app/config/aspm.yml
+      ASPM_DATA_DIR: ${ASPM_DATA_DIR:?run ./setup.sh first}
+      ASPM_DB_HOSTPORT: identity-db:5432
+      HOME: /tmp
+    networks:
+      - identity
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *aspm-logging
+
+  api:
+    build:
+      context: .
+      dockerfile: deploy/api/Dockerfile.api
+      args:
+        # pin by digest with `aspm-web pin-images` (it writes ASPM_API_PYTHON_IMAGE=python:3.12-slim@sha256:... to web.env)
+        PYTHON_IMAGE: ${ASPM_API_PYTHON_IMAGE:-python:3.12-slim}
+    image: aspm-api:${ASPM_VERSION:?run ./setup.sh first}
+    restart: unless-stopped
+    stop_grace_period: 20s
+    init: true
+    # [OPEN] root inside the container, with every capability dropped except DAC_OVERRIDE. Reason: the orchestrator container
+    # (root) creates state.db and its -wal/-shm files, and the data folder itself belongs to the host user that ran setup.sh.
+    # A non-root API could not write scan requests. Set ASPM_API_USER=<uid>:<gid> in deploy/web-secrets/web.env only after
+    # making the data folder and state.db writable for that user. See docs/ops/env.md, section File permissions.
+    user: ${ASPM_API_USER:-0:0}
+    depends_on:
+      identity-migrate:
+        condition: service_completed_successfully
+    env_file:
+      - path: ./deploy/web-secrets/api.env               # the ONLY secrets file the API sees (no owner or admin DB password)
+        required: true
+    environment:
+      TZ: ${TZ:-UTC}
+      ASPM_CONFIG: /app/config/aspm.yml
+      ASPM_DATA_DIR: ${ASPM_DATA_DIR:?run ./setup.sh first}
+      ASPM_API_CONTRACTS_DIR: /app/contracts
+      # Only the reverse proxy (the other member of the `edge` network) may set X-Forwarded-For. The API honours it only from here.
+      ASPM_TRUSTED_PROXIES: ${ASPM_EDGE_SUBNET:-172.31.250.0/28}
+      # secrets/ is not mounted, so the log redaction knows only this process's own environment plus patterns (docs/ops/env.md, section 10).
+      ASPM_API_REDACT_FROM_SECRETS_FILE: "false"
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp/cache
+      MPLCONFIGDIR: /tmp/mpl
+    ports:
+      # Loopback only. The HTTPS reverse proxy (step B) reaches the API over the compose network, not through this port.
+      - "${ASPM_API_BIND:-127.0.0.1}:${ASPM_API_PORT:-8000}:8000"
+    volumes:
+      # Same files the orchestrator sees, read-only. No secrets/ folder: the API never reads secrets/credentials.yml,
+      # and the orchestrator's Maintainer-level tokens must not be reachable from the web-facing container.
+      - type: bind
+        source: ./config
+        target: /app/config
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./tools
+        target: /app/tools
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./templates
+        target: /app/templates
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./contracts
+        target: /app/contracts
+        read_only: true
+        bind: {create_host_path: false}
+      # state.db (INSERT scan_requests, read runs and events), reports, logs, the one-time setup token.
+      # SAME ABSOLUTE PATH as the orchestrator. Read-write (SQLite WAL needs it). Linux host with a local filesystem only.
+      - type: bind
+        source: ${ASPM_DATA_DIR}
+        target: ${ASPM_DATA_DIR}
+        bind: {create_host_path: false}
+    networks:
+      - default                           # DefectDojo, Dependency-Track
+      - identity                          # PostgreSQL
+      - edge                              # the HTTPS reverse proxy (compose/proxy.yml), nothing else
+    healthcheck:
+      # Liveness only (GET /api/v1/system/health touches no dependency, so a Dojo outage never restarts the API).
+      test: ["CMD", "python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/system/health', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: ${ASPM_API_MEM:-640m}
+    memswap_limit: ${ASPM_API_MEM:-640m}
+    cpus: 1.0
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    logging: *aspm-logging
+
+networks:
+  # Private network of exactly two members: the API and the reverse proxy. Its subnet is what the API trusts for
+  # X-Forwarded-For (ASPM_TRUSTED_PROXIES). Change ASPM_EDGE_SUBNET only if 172.31.250.0/28 clashes with your network.
+  edge:
+    name: ${COMPOSE_PROJECT_NAME:-aspm}_edge
+    ipam:
+      config:
+        - subnet: ${ASPM_EDGE_SUBNET:-172.31.250.0/28}

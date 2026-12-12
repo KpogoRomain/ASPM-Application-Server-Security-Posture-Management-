@@ -1,0 +1,570 @@
+=====================================================================
+ASPM HANDOFF FILE 5 OF 6: CURRENT STATE AND NEXT STEPS  ** READ FIRST **
+=====================================================================
+Last updated: 2026-10-29 (all phases 0-8 built; GVM, Wazuh, Dependency-Track verified on the VM). Files 0-4 hold the DESIGN and decision log (still
+valid; where they conflict with this file, THIS FILE WINS - it records what
+was actually built and verified). Name of the product: ASPM = Application
+Security Posture Management (NOT "APSM"; the CLI is `aspm`).
+
+---------------------------------------------------------------------
+1. HOW TO CONTINUE (protocol for the next AI instance)
+---------------------------------------------------------------------
+1. Read this file, then files 0 (decisions D1-D30 + section 7 "decisions
+   made during implementation"), then whichever of 1-3 you need.
+2. Do not reopen decisions unless the owner asks.
+3. The owner works by COPYING FILES MANUALLY from downloads into folders on
+   the VM. Always list every changed file WITH ITS PATH relative to the
+   project root, and give copy-paste commands. Keep replies short.
+4. Never ask the owner to paste secrets. (A Dojo API token was pasted into
+   the chat once; the owner was told to regenerate it. Remind them if unsure.)
+5. Verify before claiming: tool flags/APIs are version-dependent. Mark
+   unverified things [VERIFY]. Real-world testing happens on the owner's VM;
+   the AI sandbox has no access to it and runs as ROOT (chmod-based tests
+   are meaningless there: simulate permission errors with monkeypatch).
+6. Write tests first-class: fakes live in tests/fakes.py. Run the full suite
+   before delivering. Check a new regression test FAILS on the old code.
+7. ALWAYS state, for EVERY file you generate, the destination folder relative to the project
+   root (~/aspm, where pyproject.toml is) and whether it is NEW or REPLACES an existing file
+   (owner's explicit request). Also PROCEED IN PHASE ORDER and say so if you must deviate
+   (the AI once jumped from phase 5 to 7 without asking; the owner objected).
+8. The owner is on the Claude FREE plan and hits session limits: keep work
+   in small verifiable steps and keep the handoff files current.
+
+---------------------------------------------------------------------
+2. ENVIRONMENT FACTS (owner's setup)
+---------------------------------------------------------------------
+VM-1 ("audit"): Debian, Python 3.13, user <user>, project at ~/aspm,
+  virtualenv ~/aspm/.venv (activate: `. .venv/bin/activate`), Docker 29.7.2
+  usable without sudo. DefectDojo Community runs from Docker Compose with
+  containers named defectdojo-* on host port 8080 (nginx), ~1.2 GB RAM in
+  total. Docker reports 7.7 GiB host RAM; owner says "6 GB" free and WILL
+  UPGRADE (recommended 16 GB; 12 GB minimum with Dojo + Dependency-Track).
+  Env: DOJO_TOKEN (aspm-orchestrator service account, Writer role) is
+  exported in the shell; WPSCAN_API_TOKEN is set (in secrets file);
+  GITHUB_TOKEN is NOT set (only needed for private repo scans).
+  config/aspm.yml: dojo.url http://localhost:8080; dtrack.url
+  http://localhost:8081 (placeholder SMTP/recipients still example values).
+Dependency-Track: NOT installed yet (owner upgraded RAM on 2026-10-26; amount not yet stated). Install files ready in
+  deploy/dependency-track/ (host ports 8081 API / 8082 UI; never 8080).
+Wazuh VM-2: not touched yet (agents, indexer access, 4.8+ unconfirmed).
+Dojo assets in use (products): demo-webapp (kind:app, scan:trivy, image
+  nginx:1.25-alpine), demo-server (kind:server, placeholder IP 192.0.2.10,
+  wazuh_agent demo-server), demo-juiceshop (kind:app, scan:nuclei, owner's
+  test instance http://<ip>:3000 used for BOTH prod_url and
+  preprod_url).
+Owner facts: company uses IaaS; no scanning of prod apps except PASSIVE
+  Nuclei; ZAP/WPScan/standard Nuclei only on preprod; reports quarterly in
+  English + French to Executive Director and General Director; company
+  colors/logo still to be supplied; SMTP + addresses still to be supplied.
+
+---------------------------------------------------------------------
+3. PROJECT LAYOUT (project root = ~/aspm, contains pyproject.toml)
+---------------------------------------------------------------------
+aspm/
+  pyproject.toml  README.md  .gitignore
+  config/aspm.yml                 global settings (edit URLs/SMTP/recipients)
+  secrets/credentials.yml(.example)  env vars win over this file
+  tools/*.yml                     6 manifests: trivy nuclei zap wpscan gvm wazuh
+  deploy/dependency-track/        docker-compose.yml, .env.example, README.md
+  diagnostics/                         dojo_smoke_test.py, tool_flag_checks.sh (done)
+  data/                           runtime: assets.json state.db cache/ runs/
+  aspm/  (python package)
+    cli.py        Typer CLI (all commands)       models.py   Pydantic models
+    config.py     settings+secrets+durations     dojo.py     Dojo API client
+    assets.py     product -> asset, tags, YAML   manifests.py manifest loader
+    render.py     builds docker commands/plan    state.py    SQLite state
+    gate.py       concurrency gate (DB-based)    importers.py reimport/import
+    runner_docker.py  runs `docker run` (CLI)    pipeline.py claim>run>collect>
+    scoring.py    formula/bands/guard                         import>enrich>DT
+    feeds.py      EPSS+KEV download/cache        enrich.py   Enricher
+    dtrack.py     Dependency-Track client
+    scheduler.py  daemon: due logic, windows, backoff, system jobs, health alerts
+    sync.py       Dojo products -> assets.json   notify.py  alert emails (+alerts.log)
+    cleanup.py    raw-output retention (root-owned files via throw-away container)
+    timeutil.py   timezone + start windows
+  deploy/systemd/  aspm.service, aspm.env.example, README.md
+  templates/report/  report.html.j2, report.css, theme.css (company palette), strings.en.yml / strings.fr.yml,
+                     logo.png (the OWNER's file; never ship or overwrite it)
+  aspm/report_*.py   executive report (phase 8): metrics, data, render, job, mail, schedule, cli, sample
+  phase8_apply_patches.py  idempotent: adds the report to cli.py and scheduler.py (3 + 2 small edits)
+  deploy/bin/aspm  launcher so `aspm` works in any shell (install -m 755 ... ~/.local/bin/aspm)
+  tests/  conftest.py fakes.py test_assets.py test_manifests_render.py
+          test_gate_importers.py test_pipeline.py test_scoring.py
+          test_enrich.py test_dtrack.py test_scheduler.py test_notify_cleanup.py test_zap.py
+          => 149 tests, all passing (hermetic: see section 10)
+NOT YET WRITTEN: runner_gmp.py, runner_http.py,
+  sbom.py (not needed: SBOMs come from Trivy jobs), reports.py, notify.py,
+  templates/ (report), Dockerfile / compose for the orchestrator itself.
+
+---------------------------------------------------------------------
+4. CLI IN USE (run from project root with venv active)
+---------------------------------------------------------------------
+aspm doctor | config show | version
+aspm assets sync | validate | list | show <name>
+aspm tools list | validate        aspm schedule list
+aspm run <asset> --tool T [--profile P] [--target X] [--dry-run]
+         [--no-import] [--retries N] [--force]
+aspm runs list | show <id> | logs <id> | retry <id>      (note: "runs")
+aspm enrich refresh | run [--dry-run] [--no-refresh] | status | explain
+aspm sbom refresh <asset>
+aspm daemon [--once]   aspm schedule due [--only-due]   aspm cleanup [--dry-run]
+aspm notify test
+AUTOMATION (phase 7, built; NOT yet run on the real VM): `aspm daemon` ticks every
+5 min. Due = last success + cadence; start windows (zap 01-05, gvm 00-06, Africa/Lome);
+failures retry after 10 min, 30 min, then hourly, alert after 3 in a row; one catch-up
+run after downtime (never bursts); order = most overdue first; limits: global 2, zap 1,
+gvm 1, zap/gvm exclusive (DB-based gate). System jobs: assets sync every 30 min,
+enrichment daily 06:00 (feeds refresh + full pass), cleanup daily 04:00 (raw outputs >
+14 d incl. root-owned files, run history > 180 d), health checks hourly (alerts:
+job failed 3x, no success for 2x cadence, asset config errors, feeds > 3 d old, disk >
+85%, Dojo unreachable). Alerts -> data/alerts.log always, email when SMTP is real
+(deduped 24 h per key). Only runner=docker tools are scheduled (gvm, wazuh show as
+'skip: runner not implemented'). Run as a systemd service: deploy/systemd/README.md.
+
+---------------------------------------------------------------------
+5. VERIFIED ON THE REAL VM vs ONLY UNIT-TESTED
+---------------------------------------------------------------------
+VERIFIED ON VM-1 (real Dojo, real Docker, real feeds):
+  - Phase 0: Dojo API behaviors (reimport auto-creates test, PATCH of
+    EPSS/KEV/tags, values survive reimport, no duplicates, close_old works,
+    findings expose vulnerability_ids); tool flags for Trivy 0.76.1, Nuclei
+    v3.11.1, ZAP 2.17.0 (--client-spider exists), WPScan 4.1.0 (no
+    --no-banner).
+  - Asset sync, schedule derivation, dry-run (demo assets).
+  - Trivy image scan -> Dojo (93 findings), rerun: no duplicates.
+  - Nuclei passive (0 findings; "[]" placeholder accepted by Dojo) and
+    standard (5 findings), both enriched automatically.
+  - EPSS/KEV feeds (395,308 / 1,756 records), enrichment idempotent (2nd run
+    0 updated), prio tags + EPSS visible in Dojo, KEV path via CVE-2021-44228.
+UNIT-TESTED ONLY (no real run yet): the whole scheduler/daemon, alert emails
+  (SMTP), cleanup, Dependency-Track upload (needs DT installed), Trivy REPO profile (needs GITHUB_TOKEN + private repo), retries
+  with real failures, concurrency gate across processes, GVM/Wazuh plans
+  (describe-only), ZAP/WPScan real runs, Nuclei findings WITH a CVE.
+Phase 1 leftovers (owner, non-blocking): Dojo SMTP + per-user notification
+  settings, SLA config 7/30/90/180, lead dev Writer role.
+
+---------------------------------------------------------------------
+6. LESSONS / GOTCHAS ALREADY HIT (do not repeat)
+---------------------------------------------------------------------
+- Nuclei: the prepare step must be only `-update-templates`. Adding
+  `-disable-update-check` blocks the download -> "no templates provided".
+- Containers write files as ROOT. A clean Nuclei scan leaves an EMPTY
+  root-owned nuclei.jsonl; the pipeline REPLACES it (tmp + os.replace) with
+  the "[]" placeholder (Dojo rejects empty uploads). The 14-day cleanup job
+  (phase 7) must delete root-owned files (e.g. via a short docker run).
+- `aspm runs logs <id>` (with an s) shows logs; `aspm run logs 3` is wrong.
+- Manifest images must be pinned (no latest / PIN) or loading fails.
+- Docker driven by the docker CLI (subprocess), same argv as --dry-run;
+  secrets from secrets.yml travel via process ENV (-e NAME), not argv.
+  Exception: the GitHub clone URL token appears in argv during repo clones
+  (masked in logs) - improvement point.
+- Sandbox: background servers hang the shell (use setsid nohup + timeouts);
+  `mkdir -p {a,b}` needs bash, not sh.
+- Owner's first venv failed because python3-venv was missing (apt install).
+
+---------------------------------------------------------------------
+7. NEXT STEPS, IN ORDER
+---------------------------------------------------------------------
+A. OWNER (blocking Phase 5 verification):
+   1. Increase VM-1 RAM (16 GB recommended).
+   2. Copy newest files (see git-less rule in section 1.3), `pytest` -> 84.
+   3. Install Dependency-Track per deploy/dependency-track/README.md
+      (images pinned to 4.14.4 for apiserver AND frontend, fallback 4.14.3; verify with
+      docker compose pull; NOT 5.x; ports 8081/8082). Change admin password; create API key in
+      team "Automation" with BOM_UPLOAD, PROJECT_CREATION_UPLOAD,
+      VIEW_PORTFOLIO; `read -rs DT_TOKEN; export DT_TOKEN`.
+   4. `aspm doctor` (expect dependency-trk OK), `aspm run demo-webapp
+      --tool trivy`, check project demo-webapp/nginx version 1.25-alpine in DT.
+   5. Regenerate the Dojo API token that was pasted in chat.
+B. AI: phase 0.7 + finish phase 5: configure Dependency-Track's DefectDojo
+   integration and verify how DT findings arrive in Dojo (CVEs in
+   vulnerability_ids? product/engagement mapping? per-project settings may
+   need to be set through the DT API by the orchestrator). Configure DT SMTP
+   alerts. Re-verify DT API behaviors found by testing ([VERIFY] POST
+   /api/v1/bom multipart; ping via /api/v1/project).
+C. DONE IN CODE (2026-10-26), needs real-VM verification: phase 7 scheduler
+   daemon `aspm daemon` (tick 5 min, due = last success + cadence from
+   assets.json schedule, windows, stagger, one catch-up run, retries,
+   daily enrichment at 06:00, assets sync every 30 min, Wazuh pull daily,
+   orchestrator alert emails, cleanup of raw outputs > 14 days incl.
+   root-owned files, run history retention) + Dockerfile/compose service for
+   the orchestrator (needs docker CLI + socket, host-path mount pitfall).
+D. AI: phase 6: 6b WPScan (token present; needs a WordPress preprod target
+   with tag type:wordpress), 6d Wazuh pull (inspect real index document
+   wazuh-states-vulnerabilities-*; Generic Findings JSON; needs VM-2 info),
+   6a ZAP (needs RAM; unauthenticated; --client-spider; context file for
+   zap.exclude; out-dir write access for the zap user), 6c GVM (on demand
+   compose stack on VM-1, python-gvm runner; verify Greenbone names).
+E. AI: phase 8 executive report (quarterly, EN+FR, company palette/logo
+   needed, SMTP + recipient addresses needed; v1 trends approximate, daily
+   snapshots = improvement I1). Phase 9 hardening, improvement list (file 4
+   section 2).
+
+---------------------------------------------------------------------
+8. OPEN ITEMS (status)
+---------------------------------------------------------------------
+O1 VM size: owner will upgrade (recommend 16 GB)           -> OPEN
+O2 company palette + logo                                   -> OPEN
+O3 WPScan token                                             -> CLOSED (set)
+O4 SMTP + addresses (support list, two directors)           -> OPEN
+O5 GitHub fine-grained PAT (read-only Contents)             -> OPEN (needed
+                                                               only for repo scans)
+O6 Wazuh details (version, indexer user, agent names)       -> OPEN
+O7 ZAP exclusions mechanism / which apps need auth          -> OPEN (phase 6a)
+O8 real assets in Dojo with tags (demo ones exist)          -> OPEN
+O9 preprod/prod parity process (accepted risk D2)           -> owner
+O10 Dependency-Track <-> Dojo integration                   -> phase 5 (B)
+
+---------------------------------------------------------------------
+9. PHASE 6 PROGRESS AND ORDER (owner asked: "proceed in order")
+---------------------------------------------------------------------
+Order: 5 (Dependency-Track real install + Dojo integration: BLOCKED on the owner's RAM upgrade)
+-> 6a ZAP -> 6b WPScan -> 6c GVM -> 6d Wazuh -> 8 reports -> 9 hardening. Phase 7 (scheduler)
+was built early (before 6) and still needs real-VM verification.
+6a ZAP - CODE BUILT (129 tests), real run pending on the owner's VM:
+  - tools/zap.yml: placeholders with defaults  -m {{opts.zap.spider_minutes|10}}
+    -T {{opts.zap.scan_minutes|180}}  -z "{{opts.zap.exclude_config|}} {{opts.zap.extra|}}".
+  - render.py: generic placeholder defaults {{key|default}}; an argument that renders to
+    nothing is dropped together with its flag.
+  - Asset YAML  zap: {spider_minutes: 1-720, scan_minutes: 1-720, exclude: [url regexes],
+    extra: "raw zap options"}  (validated in assets.py; unsafe characters rejected).
+  - zap.exclude -> "-config globalexcludeurl.url_list.url(N).regex=<re>" +
+    ".enabled=true" passed through zap-full-scan.py -z.  [VERIFY]: whether the packaged
+    script passes -z values through unchanged (parentheses!) and whether the exclusion
+    really applies (check that excluded URLs are absent from zap.xml). If it does not work,
+    switch to the Automation Framework plan (needs a "generated files" feature in the
+    manifest runner) - also the route for authenticated scans (decision D16).
+  - Manual runs (aspm run) ignore the start window; the scheduler honours 01:00-05:00.
+  - ZAP container needs 4 GB; with the current ~7.7 GiB host and Dojo ~1.2 GB set
+    concurrency.global: 1 while testing.
+OWNER TEST PLAN for 6a: tag demo-juiceshop with scan:zap and add to its description block
+  zap: {spider_minutes: 3, scan_minutes: 15, exclude: ["/rest/admin.*"]}; then
+  aspm assets sync; aspm run demo-juiceshop --tool zap --dry-run; aspm run demo-juiceshop
+  --tool zap; check findings under engagement zap-preprod in Dojo; rerun: no duplicates;
+  grep -c "rest/admin" in the zap.xml of the run (expect 0 with the exclusion).
+NEXT: 6b WPScan (needs a WordPress preprod URL the owner may scan, tag type:wordpress; token
+  already set), then 6c GVM, 6d Wazuh.
+
+---------------------------------------------------------------------
+10. SESSION LOG 2026-10-27 (what the owner reported and what was fixed)
+---------------------------------------------------------------------
+- PHASE 7 VERIFIED IN PART: the owner installed the systemd service (aspm.service, enabled,
+  running since 03:48 GMT, scheduler tick 5m, timezone Africa/Lome). Owner set
+  concurrency.global: 1 in THEIR config/aspm.yml (limited RAM). Not yet reported: first runs
+  started by the daemon, alert emails.
+- BUG IN OUR TESTS (fixed): the test-suite read the owner's live config/aspm.yml, so changing
+  concurrency.global or adding real SMTP settings broke 6 tests (and the suite took 108 s
+  because notify tests really tried to reach Gmail). Now tests use the frozen
+  tests/aspm.test.yml, and conftest clears token env vars (autouse fixture). Verified with a
+  hostile config + exported tokens. RULE: tests must never depend on owner-editable config or
+  on tokens in the shell.
+- `aspm: command not found` after a reboot: NOT a bug. The service runs the venv binary by
+  absolute path; an interactive shell needs the venv active. Fix: deploy/bin/aspm launcher.
+- `aspm notify test` failed: the pytest output showed "[Errno 101] Network is unreachable" when
+  connecting to the SMTP server from the VM: the VM probably cannot reach smtp.gmail.com
+  (no route / outbound SMTP blocked / IPv6 only). Owner uses a Google account (App Password
+  needed). `aspm notify test` now prints the failure reason and a hint. NEXT: owner runs
+  `getent ahosts smtp.gmail.com`, `nc -vz smtp.gmail.com 587`, `nc -vz smtp.gmail.com 465`,
+  `ip route`; if SMTP is blocked outbound, use port 465 or another relay (or an HTTPS email
+  API). Wazuh's own email needs a local relay (postfix) to use Gmail (phase 6d).
+- Dependency-Track UI returned "server error 304" when the owner touched the Automation team's
+  API keys/permissions. Cause unknown; advised: hard refresh/private window, check that the SSH
+  tunnel forwards 8081 AND 8082, read the apiserver logs, note DT creates a key per team
+  automatically (a key may already exist), REST fallback via /api/v1/user/login + /api/v1/team.
+  The owner later wrote "problem has been resolved": confirm with `aspm doctor`.
+- Docs: DT pinned to 4.14.4 (fallback 4.14.3), see D44 in file 0.
+
+---------------------------------------------------------------------
+11. SESSION LOG 2026-10-27 (second part)
+---------------------------------------------------------------------
+VERIFIED BY THE OWNER ON VM-1:
+  - Phase 6a ZAP: full scan of demo-juiceshop worked (run 5: 19 findings, success; run 4 failed
+    one minute earlier: cause not yet looked at -> ask for `aspm runs show 4`). The zap.exclude
+    option WORKS (excluded /rest/admin URLs absent). 6a is DONE.
+  - Dependency-Track 4.14.x is installed and reachable: `aspm doctor` shows dependency-trk OK.
+    NOT yet verified: the Trivy SBOM upload itself (the Trivy runs happened before DT_TOKEN was set).
+  - systemd service running; nothing started by the daemon yet because nothing is due: next due
+    (last success + cadence): nuclei ~2026-10-30, trivy ~2026-11-03, zap ~2026-11-10.
+  - Network: VM reaches smtp.gmail.com on 587 and 465 over IPv4; the name also has an IPv6 address
+    but the VM has NO IPv6 route (`ip route` shows only IPv4). The earlier "[Errno 101] Network is
+    unreachable" is the typical symptom of an attempt over IPv6. The owner still has to re-run
+    `aspm notify test` (needs SMTP_USER + SMTP_PASSWORD [Gmail App Password] in secrets/aspm.env or
+    exported). If it still fails, the command now prints the reason. FALLBACK if needed: force IPv4
+    in notify.py (subclass smtplib.SMTP overriding _get_socket with AF_INET).
+BUG FIXED: `aspm` run from another folder looked for ./config/aspm.yml. default_config_path() now
+  falls back to <project>/config/aspm.yml found from the installed package (tests/test_config_path.py).
+DEPENDENCY-TRACK -> DEFECTDOJO INTEGRATION (researched, NOT yet configured or automated):
+  Per the official DT docs: integration is configured in DT (Administration > Integrations >
+  DefectDojo: enable, enable reimport, Dojo URL, Dojo API key, sync cadence; changing the cadence needs a
+  DT restart); DT PUSHES findings to Dojo periodically; every DT PROJECT needs project properties:
+  defectdojo.engagementId (required: ID of a CI/CD engagement), optional defectdojo.reimport,
+  defectdojo.testTitle (DT >= 4.13), defectdojo.doNotReactivate, defectdojo.groupBy. Needs DT >= 4.14.0
+  for audit data. IMPORTANT: the Dojo URL must be reachable FROM INSIDE the DT container (use the VM
+  LAN IP, e.g. http://<ip>:8080, not localhost).
+  PLAN: (1) owner configures it by hand once to verify behaviour [phase 0.7: CVEs in
+  vulnerability_ids? duplicates vs Trivy? test naming]; (2) then AUTOMATE: after each SBOM upload the
+  orchestrator ensures a Dojo CI/CD engagement "dependency-track-prod" on the product, looks up the DT
+  project (GET /api/v1/project/lookup), and sets the three properties via
+  PUT /api/v1/project/{uuid}/property (needs DT team permission PORTFOLIO_MANAGEMENT) [VERIFY].
+OPEN ITEM O11 (design, needs the owner's decision after step 1): Trivy and Dependency-Track report the
+  SAME component CVEs into different engagements of the same Dojo product. Our imports use
+  deduplication_on_engagement=true, so Dojo will NOT merge them: counts, SLA and the executive report
+  would double-count. Options: product-level dedupe (hash codes may differ between parsers),
+  count unique CVE per asset in reports, or stop importing Trivy vulnerability results (keep Trivy
+  only for SBOM + secrets). Default for now: keep both and measure.
+
+---------------------------------------------------------------------
+12. SESSION LOG 2026-10-27 (third part): email, DT, WPScan, Wazuh
+---------------------------------------------------------------------
+- EMAIL: the real cause of `aspm notify test` failing was the HOST NAME the owner typed:
+  smtp.google.com (refuses 587/465) instead of smtp.gmail.com. An earlier IPv6 theory was wrong.
+  notify.py now tries IPv4 first and reports EVERY failed address (plain smtplib only reported the
+  first error, which masked "connection refused" behind an IPv6 "network unreachable"); the CLI hint
+  names the Gmail host. Owner reports email problems solved.
+- TRIVY -> DEPENDENCY-TRACK UPLOAD VERIFIED (run 9: "uploaded to Dependency-Track as demo-webapp/nginx
+  (version 1.25-alpine)"). BUT the owner sees 0 components/0 vulnerable in the project; the 443,448
+  "vulnerabilities" are DT's mirrored vulnerability DATABASE (not the project's). Owner reported it
+  solved ("I already solved those problem") without details. The DT -> Dojo integration was
+  configured and created an EMPTY Dojo test (consistent with 0 findings in DT). Known DT facts
+  (docs): OS packages (apk/deb) are not covered by the internal analyzer; DT's Trivy analyzer needs an
+  external `trivy server` (docs: add a trivy service to the DT compose, base URL http://trivy:8080,
+  token); there is a DT issue (#3721) about Trivy-generated SBOMs and the Trivy analyzer. TO CONFIRM
+  with the owner: do the project's Components tab and vulnerabilities now show data, and how was it
+  solved? Owner said: ignore Trivy/DT duplicates for now (open item O11 parked).
+- WPSCAN: asset demo-wptest (kind:app, type:wordpress, scan:wpscan, low) with prod_url + preprod_url
+  scanned OK but 0 findings. WPScan only scans preprod_url. Hardening added because "success + no
+  findings" can hide failures: wpscan.yml ok_exit_codes is now [0, 5] (0 clean, 5 vulnerabilities
+  found; every other code is an error) and the output check fail_if_json_keys: [scan_aborted,
+  vuln_api.error] fails a run whose JSON says the scan aborted or no API token/valid vuln data
+  (new generic manifest field on outputs; dotted keys; value must be non-empty). Each step's exit
+  code is now written to run.log. The owner should inspect their run's wpscan.json (see
+  instructions given in chat) to learn WHY there were 0 findings.
+- WAZUH (6d): NOT built blind. diagnostics/wazuh_probe.py (read-only; env WAZUH_INDEXER_URL/USER/PASS,
+  --insecure for self-signed TLS, --assets data/assets.json) prints version, indices, the vulnerability
+  index, agent names, severities and one sample document, and compares asset wazuh_agent names. NEXT:
+  owner creates a read-only indexer user, runs the probe, sends the output; then write the
+  normalizer + runner (aspm/runner_http.py, manifest tools/wazuh.yml, Dojo "Generic Findings Import").
+  Known Wazuh constraint: its own email cannot log in to Gmail directly (needs a local relay such as
+  postfix with a smarthost) - separate task for FIM/SCA alerting.
+
+---------------------------------------------------------------------
+13. !!! PROJECT COPIES HAVE DIVERGED (2026-10-28) - READ BEFORE EDITING ANY FILE !!!
+---------------------------------------------------------------------
+The owner ran a SECOND AI session in parallel. Per the owner's pasted summary (unverified from here),
+that session changed the OWNER'S LOCAL project ~/aspm as follows:
+  - NEW: aspm/dtlink.py, tests/test_dtlink.py  (DT -> DefectDojo link automation)
+  - CHANGED: aspm/dtrack.py, aspm/dojo.py, aspm/pipeline.py (merged with the WPScan content check
+    from this session's pipeline.py), tests (a missing-fixture import was fixed)
+  - New config block `defectdojo:` under `dtrack:` in config/aspm.yml switches the link on. After each
+    SBOM upload ASPM finds/creates the Dojo CI/CD engagement "dependency-track-prod" and sets the DT
+    project properties defectdojo.engagementId / defectdojo.reimport / defectdojo.testTitle; a failed
+    link never fails the scan run. The owner verified 16 findings from a test SBOM (log4j, lodash)
+    arriving in Dojo with correct CVE IDs.
+  - Real tokens had been written into an example env file of THAT session's zip; the owner rotated them.
+    (This session's files were scanned: no secrets in any file or in the zip.)
+UPDATE 2026-10-28 (later): the owner pasted the full text of dojo.py, dtlink.py, dtrack.py, pipeline.py and
+  test_dtlink.py. They were REBUILT in this session's copy (dtlink.py + test_dtlink.py new; dojo.py gets
+  post_json + ensure_cicd_engagement; dtrack.py gets lookup_project / project_properties / ensure_property and
+  the wider 403 message; pipeline.py wires link_project after the SBOM upload). test_dtlink.py needs
+  `from test_pipeline import env` (the same fix the other session applied). Combined suite: see section 14.
+  STILL UNKNOWN: any other local edits of the owner (e.g. config/aspm.yml, which holds the `defectdojo:`
+  block under `dtrack:`). Rules that remain: no old zip over the owner's project; when in doubt ask for the
+  owner's file; always list the destination folder of every delivered file.
+  aspm_project.zip was deleted; rebuild one only when the owner confirms the copies are in sync.
+DEPENDENCY-TRACK + ALPINE (confirmed with the official docs): DT's internal analyzer matches via CPE /
+  purl ecosystems; Trivy SBOMs for Alpine images carry purls (pkg:apk) but no CPEs, so DT reports 0
+  vulnerabilities for the image (443,448 is the mirrored database size, not findings). DT's optional
+  Trivy analyzer needs an external `trivy server` (compose service e.g. `server --listen :8080 --token X`,
+  base URL http://trivy:8080 in DT Administration > Analyzers > Trivy; disabled by default; works best
+  with SBOMs generated by Trivy itself - ours are). DECISION (owner + other session): skip it for now;
+  DT adds most value for language dependencies (npm/PyPI/Maven from repo SBOMs).
+OPEN, 2026-10-28:
+  * WPScan on http://<ip>:31338 (a WordPress on the SAME VM) TIMED OUT after 30 min with an
+    empty log (run 14). Suspects: single-thread slowness (--throttle forces max-threads 1) against a slow
+    WordPress, or the container cannot reach the VM's own LAN IP. Diagnostics were given to the owner;
+    PLAN after results: make throttle/timeouts per-asset options (placeholder defaults exist), add
+    --request-timeout/--connect-timeout and --max-scan-duration (< job timeout) so a slow site fails with a
+    message instead of a silent kill. Verify flag names with `wpscan --help` first.
+  * Wazuh probe: the read-only user vuln_reader got 403 on the cluster root (no cluster:monitor/main).
+    diagnostics/wazuh_probe.py now treats that as fine (least privilege) and continues. Still waiting for the
+    probe output. NOTE for the Wazuh runner/doctor: never call GET / ; use _search on the index.
+
+---------------------------------------------------------------------
+14. SESSION LOG 2026-10-28 (second part): WPScan, Wazuh
+---------------------------------------------------------------------
+COMBINED TEST SUITE: 177 tests pass (225 after section 16; 304 passed + 1 skipped [WeasyPrint] after section 17) (this session's copy incl. the rebuilt DT-link code).
+WPSCAN (target: a WordPress lab on http://<ip>:31338 = the SAME VM, many vulnerable plugins):
+  - Run 14 timed out after 30 min with an empty log. Host curl: HTTP 200 in 5.6 s (slow site); container curl:
+    0.5 s (reachable). `wpscan --help` of v4.1.0 has --max-threads, --throttle ("max threads set to 1"),
+    --request-timeout, --connect-timeout; it does NOT have --max-scan-duration. A live scan (without
+    throttle) printed MANY vulnerabilities (e.g. All-in-One WP Migration 7.78), then seemed to stall; the owner
+    suspects the free API token's daily quota is used up. Facts: the free plan allows ~25 API requests/day and
+    each detected plugin/theme/core costs one request, so a plugin-heavy site can exhaust it in ONE scan;
+    with the quota used, vulnerability data stops. TO VERIFY: GET https://wpscan.com/api/v3/status with
+    header "Authorization: Token token=<token>" [VERIFY] shows plan and remaining requests without using quota.
+  - FIXES (this session): wpscan.yml now: --request-timeout {{opts.wpscan.request_timeout|30}},
+    --connect-timeout 10, --max-threads {{opts.wpscan.max_threads|5}}, --throttle only when the asset sets
+    wpscan.throttle_ms (a throttle forces ONE thread: the old fixed --throttle 500 made scans very slow).
+    New per-asset options (validated in assets.py): wpscan: {throttle_ms 1-5000, max_threads 1-20,
+    request_timeout 5-300, timeout_minutes 1-720}; timeout_minutes also works for zap. render.py applies
+    timeout_minutes as the job time limit and the dry-run note shows it. tests/test_wpscan_options.py.
+  - STAGGER NOTE: with the free quota, avoid scanning several WordPress sites on the same day
+    (cadence_override per asset) or upgrade the plan.
+WAZUH PROBE (owner, indexer https://<ip>:9200, user vuln_reader): 403 on the cluster root (fine,
+  least privilege), 403 on listing indices (fine), then "wazuh-states-vulnerabilities-*: 0 documents", no
+  agents, asset demo-server's wazuh_agent 'demo-server' MISSING (it is a placeholder). A wildcard search that
+  matches nothing/only unreadable indices returns 0 hits, NOT an error, so this does not prove Wazuh holds no
+  vulnerability data. wazuh_probe.py now explains the zero-result causes and also checks the pre-4.8 layout
+  (alerts with rule.groups vulnerability-detector). NEXT (owner, on the Wazuh VM / dashboard): Wazuh version
+  (`sudo /var/ossec/bin/wazuh-control info`), real agent names (`sudo /var/ossec/bin/agent_control -l`),
+  whether Vulnerability Detection is enabled (4.8+: <vulnerability-detection><enabled>yes</enabled>) and the
+  dashboard's Vulnerability Detection page shows data, and as an ADMIN in Dev Tools:
+  GET _cat/indices/wazuh-states-*?v . If the index exists but the probe sees 0, fix the role's index pattern.
+  Only then write the pull runner (aspm/runner_http.py, tools/wazuh.yml normalizer).
+
+---------------------------------------------------------------------
+15. SESSION LOG 2026-10-28 (third part): WAZUH PULL BUILT (phase 6d, code done; real run pending)
+---------------------------------------------------------------------
+OWNER: the Wazuh agent had simply not been deployed; after deployment ~1,9xx vulnerabilities are detected
+  (indexer https://<ip>:9200, read-only user vuln_reader, least privilege: no GET /, no _cat).
+  WPScan: the free API quota is used up for today (retest tomorrow). Owner confirmed NO other local file
+  changes besides the five DT-link files. Owner's config/aspm.yml (seen): dtrack.defectdojo.enabled true,
+  concurrency.global 2, SMTP smtp.gmail.com:587, notify.to and report.recipients set, wazuh: only
+  indexer_url_secret (no TLS option yet), notify.sender "<email>" (should equal the real Gmail account).
+BUILT (200 tests pass): aspm/pull.py (new), tests/test_wazuh_pull.py (new); pipeline.py (docker steps moved into
+  _run_docker_steps, new http_pull branch, PullError handled), scheduler.py (http_pull jobs are executable;
+  only runner gmp is still skipped), cli.py (doctor: Wazuh indexer check via _search, never GET /),
+  tools/wazuh.yml (rewritten; runner http_pull; no Docker).
+HOW IT WORKS: for an asset with `wazuh_agent: <name or [names]>` the daily job (cadence 1d) pulls all documents
+  of those agents from wazuh-states-vulnerabilities-* with the scroll API (field agent.name, falls back to
+  agent.name.keyword), converts each to a Dojo "Generic Findings Import" finding (title "CVE in pkg ver",
+  severity map Critical/High/Medium/Low, others -> Info + tag wazuh-severity:<raw>, vulnerability_ids,
+  cvssv3_score only if score.version is not 2.x, component_name/version, unique_id_from_tool =
+  agent:CVE:package:version[:path], tags wazuh + agent:<name>, date = detected_at), writes wazuh.json (+
+  wazuh-sample.json = first 3 raw documents, for debugging field names) and imports it by reimport into
+  engagement wazuh-prod, test title = asset name (close_old_findings => fixed vulnerabilities close);
+  then the usual enrichment (EPSS/KEV/prio tag) runs for that test.
+SAFETY RULE: ZERO documents for all requested agents => the run FAILS with an explanation (wrong agent name /
+  agent not reporting / Vulnerability Detection off) and imports nothing, so a typo can never "close" every
+  existing finding. One silent agent among several only adds a WARNING note.
+CONFIG: credentials WAZUH_INDEXER_URL, WAZUH_USER, WAZUH_PASS from the environment or secrets/credentials.yml;
+  for the systemd service put them in secrets/aspm.env. TLS: config/aspm.yml `wazuh:` block:
+  `ca_cert: /path/root-ca.pem` (preferred) or `verify_tls: false` (self-signed certificate, weaker).
+[VERIFY on the real VM]: Dojo accepting every field of the generic JSON (title, severity, description,
+  mitigation, references, active, verified, component_*, vulnerability_ids, unique_id_from_tool, tags,
+  cvssv3_score, date); the real index field names (documented 4.8+ schema was used; wazuh-sample.json shows the
+  truth); duration of the first import and of the enrichment pass for ~1,900 findings; deduplication on the
+  second run. NOTE: asset demo-server still has the PLACEHOLDER agent name 'demo-server' - it must equal the
+  real Wazuh agent name (`sudo /var/ossec/bin/agent_control -l`).
+NEXT: owner runs `aspm doctor`, `aspm run demo-server --tool wazuh --dry-run`, then the real run twice and
+  reports; then 6c GVM (needs a lot of RAM and its own compose stack) or phase 8 (reports: needs palette/logo),
+  in the order the owner chooses. Wazuh FIM/SCA email alerts through Gmail still need a local relay (postfix).
+
+---------------------------------------------------------------------
+16. SESSION LOG 2026-10-28 (fourth part): GVM RUNNER BUILT (phase 6c, code done; nothing run on the real stack yet)
+---------------------------------------------------------------------
+OWNER: Wazuh pull verified: `aspm doctor` shows "wazuh indexer reachable, 1901 vulnerability document(s)"; the
+  run imported all 1901 findings, none rejected (no second-run/duplicate check reported yet). Owner said "let's go GVM".
+  Unknown yet: free RAM and disk (the data volume was 68% used), which hosts may be scanned.
+RESEARCH (official Greenbone docs + python-gvm 27.10.1 inspected in the sandbox):
+  - Greenbone Community Containers = one docker-compose file (services pg-gvm, gvmd, gsa, ospd-openvas,
+    redis-server, mqtt-broker, notus-scanner, gvm-tools + feed data images). Feed content arrives as container
+    IMAGES; the first load into the DB takes a long time. Docs list ~60 GB free disk. gvmd's unix socket can be
+    published in a host folder (docs use /tmp/gvm/gvmd/gvmd.sock). gsad listens on 127.0.0.1:9392. Default login
+    admin/admin (must be changed with `gvmd --user=admin --new-password`).
+  - python-gvm: Gmp(connection=UnixSocketConnection(path=...), transform=EtreeCheckCommandTransform()) picks
+    GMPv224+ at runtime; methods used: authenticate, get_version, get_scan_configs, get_port_lists,
+    get_scanners, create_target(name, hosts=, port_list_id=, alive_test=), create_task(name, config_id, target_id,
+    scanner_id), start_task, get_task, stop_task, get_report(report_id, report_format_id=, ignore_pagination=,
+    details=), delete_task/delete_target(ultimate=True). Plain strings work: alive_test "Consider Alive",
+    XML report format id a994b278-1f62-11e1-96ac-406186ea4fc5.
+BUILT (225 tests): aspm/gvm_client.py (the ONLY module importing python-gvm, lazily; parsing helpers),
+  aspm/runner_gmp.py (GreenboneStack = docker compose up/down, never `down -v`; wait until ready; scan; report;
+  cleanup in finally), pipeline.py (runner gmp branch, GvmError handled), runner_docker.py (compose()),
+  models.py (Settings.gvm), scheduler.py (gmp jobs executable; window 00:00-06:00, cadence 14d, gate: 1 GVM at
+  a time, never with ZAP), cli.py (doctor: gvm line, never starts the stack), diagnostics/gvm_probe.py (read-only),
+  deploy/greenbone/{README.md, make_override.py}, pyproject extras gvm/dev (python-gvm).
+FLOW: compose up -d -> poll gvmd (connect+authenticate) until scan config "Full and fast" has >= min_nvts (50000)
+  NVTs (the config exists BEFORE its NVTs are loaded; scanning too early would "succeed" with no results), the
+  port list "All IANA assigned TCP" and scanner "OpenVAS Default" exist -> create target (hosts from the asset,
+  alive test "Consider Alive") -> create task -> start -> poll status every 30 s until Done (Stopped/Interrupted =
+  failure; time limit 6 h = stop_task + timeout) -> get_report XML, written as gvm.xml with the OUTER <report>
+  element as root (what the Dojo "OpenVAS Parser" expects from a GSA download; [VERIFY]) -> delete task and
+  target -> compose down. Credentials GVM_USER/GVM_PASS are checked BEFORE the stack is started.
+CONFIG: config/aspm.yml  gvm: {compose_dir, socket_path (default /tmp/gvm/gvmd/gvmd.sock), manage_stack (true),
+  ready_timeout (60m), min_nvts (50000), poll_seconds (30)}. make_override.py generates
+  docker-compose.override.yml from `docker compose config --format json`: it overrides the /run/gvmd mount of
+  EVERY service that has it (no guessing of service names).
+[VERIFY on the real stack]: (1) socket permissions: can the orchestrator user open /tmp/gvm/gvmd/gvmd.sock?
+  (gvmd creates it; if it is root-only the probe says PermissionError: decide between a group/mode setting and
+  running the scan inside the gvm-tools container); (2) the names used in tools/gvm.yml exist; (3) the XML
+  layout is accepted by Dojo "OpenVAS Parser"; (4) a 0-results report is only a WARNING (a filtered host can
+  legitimately have none); (5) first-start feed load time and on-demand restart time; (6) disk/RAM headroom.
+LIMITATION (decision D15): the scanner runs on the main VM, so it is NOT an outside-in view.
+NEXT: owner checks RAM/disk, installs the official stack per deploy/greenbone/README.md, runs the probe, then the
+  first scan on an AUTHORISED host. After GVM: phase 8 (executive reports: needs company palette/logo, SMTP is done)
+  and phase 9 (hardening).
+
+---------------------------------------------------------------------
+17. SESSION LOG 2026-10-29: GVM VERIFIED, PHASE 8 (EXECUTIVE REPORT) MERGED, notify.py FIXED
+---------------------------------------------------------------------
+OWNER VERIFIED ON VM-1: GVM works end to end (stack started on demand, scan ran, XML report imported into Dojo
+  engagement gvm-prod; findings: one P3, one P4, the rest P5 = normal for a network scan of a hardened host).
+  With section 15 (Wazuh pull, 1,901 findings) and Dependency-Track, every scanner of the design now runs.
+TWO AI SESSIONS WORKED IN PARALLEL AGAIN. The owner pasted the other session's PHASE 8 package (all files below).
+  The pasted copies of cli.py/models.py/pipeline.py/runner_docker.py/scheduler.py were OLDER than the owner's live files
+  (they had no GVM code although GVM runs), so they were NOT used as truth. This session MERGED instead: its own
+  current code (GVM + Wazuh + scheduler) + the full report package, then ran everything together.
+PHASE 8 PACKAGE (from the other session, rebuilt verbatim here; 304 tests pass together with everything else):
+  aspm/report_metrics.py  pure metrics (spec file 3 sections 6.4-6.7)     aspm/report_data.py  collectors (Dojo, run
+  history, Dependency-Track portfolio metrics + top vulnerable components)  aspm/report_render.py  wording, matplotlib charts,
+  Jinja2 HTML, WeasyPrint PDF   aspm/report_job.py  build from live data   aspm/report_mail.py  bilingual email, one PDF per
+  language   aspm/report_schedule.py  quarterly/monthly schedule + scheduled run   aspm/report_cli.py  `aspm report generate`
+  [--period quarter|month|90d] [--lang en|fr|both] [--out DIR] [--as-of DATE] [--sample] [--html-only] [--send] [--to ADDR]
+  aspm/report_sample.py  deterministic sample data (--sample preview, tests); templates/report/*; phase8_apply_patches.py;
+  tests/test_report_*.py, tests/test_scheduler_report.py.
+  CONFIG (config/aspm.yml): report: {cadence: quarterly|monthly, languages: [en, fr], recipients: [...], schedule: false|true,
+  day: 2, run_at: "07:00"}. `schedule` is FALSE/absent by default: nothing is ever emailed automatically until it is true.
+  The email uses notify.smtp + notify.sender (the alert Gmail account).
+REPORT DECISIONS, renumbered R1-R14 (the other session called them D31-D44, which clash with decisions D31+ in file 0):
+  R1  --period quarter = LAST COMPLETED calendar quarter; 90d = the 90 days ending today; month = last completed month.
+  R2  Trends and "up/down by N" use ORIGINAL SEVERITY (critical+high), approximate (spec 6.7).
+  R3  Headline "Within deadline" = % of OPEN findings that have an SLA and are still within it; page 3 also shows the % of
+      findings FIXED in the period that were fixed within their SLA.
+  R4  Findings without a prio:pN tag fall back to severity (critical=P1 ... info=P5).
+  R5  Assets at risk sorted by KEV count, open P1, SLA breaches, open P2, criticality weight, name.
+  R6  --out is a FOLDER; files aspm-report-<year>-Q<n>-<lang>.pdf, aspm-report-<year>-<MM>-<lang>.pdf or aspm-report-90d-<date>-<lang>.pdf.
+  R7  Finding titles stay in the scanner's language (data, not wording).
+  R8  ONE email, both PDFs attached, bilingual body (EN block then FR block), subject "Confidential - ... / Confidentiel - ...".
+  R9  Safe start: the first time the daemon sees report.schedule: true it only ARMS (baseline = now); the first automatic
+      report is the NEXT due date. No surprise email on the day the schedule is switched on.
+  R10 Catch-up: if the daemon was down on the due date, the report goes out when it is back, until the next due date.
+  R11 Failure: the scheduled run retries every 6 hours; the scheduler's failure alert (system:report, de-duplicated 24 h)
+      informs the support list; PDFs stay in data/reports.
+  R12 `aspm report generate --sample --send` is refused unless --to is given (sample data must never reach the directors).
+  R13 cadence: monthly -> last completed month, due on `day` of EVERY month; the opened/closed chart then shows 6 months;
+      an unknown cadence disables the schedule and logs an error (never guesses).
+  R14 Wazuh needs no report code (its findings are in Dojo, so all numbers and tables already include them).
+BUG FOUND AND FIXED (pasted notify.py): it used `timedelta` without importing it (crash on Notifier(...)), had lost the
+  IPv4-first/all-errors SMTP connection, and did not know port 465. Merged notify.py: `_SMTP` (587, STARTTLS) and
+  `_SMTPSSL` (465 / smtp.ssl: true) share _connect_ipv4_first(); smtp_send(cfg, msg, factory=None) is the single SMTP
+  entry point for alerts AND the report email; an injected factory is used as given. Regression tests added.
+SETUP NOTES: pip install jinja2 matplotlib weasyprint (pyproject: jinja2 is a core dependency because cli.py imports the
+  report commands at start-up; extras: report = matplotlib + weasyprint, dev = pytest + python-gvm + matplotlib); WeasyPrint also needs
+  system libraries on Debian/Ubuntu (apt install libpango-1.0-0 libpangoft2-1.0-0) [VERIFY names]. The skipped test is the PDF one.
+  Safe first run:  aspm report generate --sample --out /tmp/preview ;  aspm report generate --period 90d --send --to YOU@domain
+OPEN / NEXT: (1) owner: first real report PDF review (layout, palette, numbers vs Dojo), then set report.schedule: true;
+  (2) phase 9 hardening: Docker socket proxy, GITHUB_TOKEN out of argv, Dojo database backups (nightly pg_dump + restore test),
+  logrotate for journald/data, least-privilege review of service accounts, runbook; (3) improvement points in file 4 section 2
+  (daily metric snapshots for true trend history, ZAP authenticated profiles, Nuclei template allowlist for prod, external GVM host,
+  DT 5.x evaluation, Wazuh email relay for FIM/SCA alerts, Trivy misconfig/license scanning); (4) reconcile duplicates between
+  Trivy and Dependency-Track findings (open item O11, parked by the owner).
+STATE OF OPEN ITEMS: O1 RAM upgraded (amount not stated); O2 palette CLOSED (theme.css); O3 CLOSED; O4 CLOSED (report
+  recipients <email> and <email>; alert list in notify.to); O5 GITHUB_TOKEN still open (only for
+  private repos); O6 Wazuh CLOSED; O7 ZAP exclusions CLOSED (verified); O8 real assets in Dojo: only demo assets so far; O10 CLOSED.
+NOTE: the config snapshot the owner pasted had no `gvm:` block and no report.schedule keys although GVM runs: the pasted file
+  was not their latest. Never overwrite the owner's config/aspm.yml, secrets/ or templates/report/logo.png.
+
+=====================================================================
+END OF FILE 5
+=====================================================================

@@ -1,0 +1,199 @@
+=====================================================================
+ASPM HANDOFF FILE 1 OF 6: ASSET SCHEMA AND DEFECTDOJO CONVENTIONS
+=====================================================================
+Prerequisite: read file 0 first. This file is the contract between
+DefectDojo (where humans define assets) and the orchestrator (which
+reads them). Everything else depends on it.
+
+---------------------------------------------------------------------
+1. CONCEPT
+---------------------------------------------------------------------
+An "asset" = a DefectDojo PRODUCT, described by:
+  - Product Type  (Applications | Infrastructure)
+  - Tags          (what to scan; machine-readable)
+  - Business criticality (Dojo built-in field)
+  - A structured YAML block inside the product description
+Humans edit these in the Dojo UI. The orchestrator syncs them via the
+API into data/assets.json and validates them.
+
+---------------------------------------------------------------------
+2. DEFECTDOJO STRUCTURE
+---------------------------------------------------------------------
+Product Types:
+  Applications     web apps and services
+  Infrastructure   servers / hosts (GVM and Wazuh targets). Each server
+                   (or group) is its own product (decision D21).
+
+Product naming: unique, lowercase, hyphenated (e.g. billing-portal,
+web-01).
+
+Engagements: ONE PER SCAN TYPE PER ENVIRONMENT, named <tool>-<env>:
+  nuclei-prod, nuclei-preprod, zap-preprod, wpscan-preprod,
+  trivy-prod, gvm-prod, wazuh-prod
+Tests: one test per TARGET (URL, image, or "repo"), via test_title.
+Always REIMPORT into the same engagement/test so deduplication works
+and fixed findings close automatically. The first run of a new test
+falls back to a normal import (reimport needs an existing test).
+Engagements should be created as long-running (no fixed end date) and
+type "CI/CD" or similar so they do not expire. [VERIFY] Dojo UI option
+names on the installed version.
+
+Service account: create a dedicated Dojo user "aspm-orchestrator" with
+only the rights needed (read products, create engagements/tests,
+import/reimport scans, patch findings). Its API token goes in the
+orchestrator secret store. Do not use an admin token.
+
+Roles: lead dev gets a Global Role (Reader or Writer) so every current
+and future product is visible and notifications work. Support team
+members get Writer. Avoid superuser. Notifications in Dojo are per user
+(and per product); each recipient must have notification options set
+in their Dojo profile (System/Personal notifications).
+
+Deduplication: enable for imports; use the default tool-specific
+algorithms (hash_code for scanners with stable fields). [VERIFY] with
+the re-import smoke test (file 4, phase 0).
+
+SLAs: configure Dojo SLA configuration by severity (Critical/High/
+Medium/Low) as a secondary view for support. The EXECUTIVE REPORT
+computes SLA by ASPM priority (P1-P5) instead (file 3, section 6)
+because Dojo's SLA works from its severity field, not from our tag.
+
+Criticality field (Dojo "business criticality") feeds the priority
+formula with weights:
+   Very High=5, High=4, Medium=3, Low=2, Very Low/None=1
+
+---------------------------------------------------------------------
+3. TAG CONVENTION (lowercase, namespace:value)
+---------------------------------------------------------------------
+The orchestrator ignores tags outside these namespaces.
+
+  kind:app        Asset is an application
+  kind:server     Asset is a server/host
+  type:wordpress  WordPress site (enables WPScan; Trivy skipped)
+  scan:nuclei     Nuclei on prod (passive) AND preprod (standard)
+  scan:zap        ZAP on preprod
+  scan:wpscan     WPScan on preprod (requires type:wordpress)
+  scan:trivy      Trivy + SBOM for images and repo
+  scan:gvm        GVM external scan on hosts
+  scan:off        Pause ALL scanning for this asset
+
+Orchestrator-written tags on FINDINGS (not products):
+  prio:p1 ... prio:p5   (priority band; see file 3)
+Wazuh is not a tag: any asset whose YAML contains wazuh_agent is
+included in the daily Wazuh pull.
+
+---------------------------------------------------------------------
+4. DESCRIPTION BLOCK
+---------------------------------------------------------------------
+Free text may be written anywhere in the description. The orchestrator
+parses ONLY what is between the markers ---aspm--- and ---end---.
+
+Application example:
+
+   Billing portal, owned by the finance team.
+
+   ---aspm---
+   prod_url: https://billing.example.com
+   preprod_url: https://billing-preprod.example.com
+   repo: https://github.com/acme/billing
+   repo_ref: main
+   images:
+     - ghcr.io/acme/billing:latest
+   servers: [web-01, db-01]
+   credential_ref: billing
+   zap:
+     exclude: ["/logout", "/admin/delete.*"]
+   cadence_override:
+     zap: 7d
+   ---end---
+
+Server example:
+
+   ---aspm---
+   hosts: [203.0.113.10]
+   wazuh_agent: web-01
+   ---end---
+
+WordPress example (URLs only, no repo/images):
+
+   ---aspm---
+   prod_url: https://blog.example.com
+   preprod_url: https://blog-preprod.example.com
+   ---end---
+
+RULES
+  - NO SECRETS in descriptions. Use credential_ref; the orchestrator
+    resolves it from secrets/credentials.yml (or Docker secrets).
+  - Required inputs per scan tag (validation fails otherwise):
+      scan:nuclei -> prod_url or preprod_url
+      scan:zap    -> preprod_url
+      scan:wpscan -> preprod_url AND tag type:wordpress
+      scan:trivy  -> repo and/or images (not valid for WordPress)
+      scan:gvm    -> hosts (on the asset, or via linked servers)
+  - Unknown keys are reported as warnings, not errors.
+  - Targets are validated by pattern (http/https URL, IPv4/IPv6 or
+    hostname, image reference) before use.
+  - Invalid assets are written to assets.json with "errors" filled and
+    are SKIPPED by the scheduler; `aspm assets validate` lists them;
+    support is emailed (file 3, alerts).
+  - Environment scanning rules: prod_url is scanned ONLY by passive
+    Nuclei. Everything else (ZAP, WPScan, standard Nuclei) uses
+    preprod_url. Images are env "prod" for Trivy.
+  - Wazuh agent names in `wazuh_agent` must match agent.name in the
+    Wazuh indexer.
+
+---------------------------------------------------------------------
+5. GENERATED data/assets.json (target schema)
+---------------------------------------------------------------------
+{
+  "generated_at": "2026-10-25T10:00:00Z",
+  "assets": [
+    {
+      "id": 12,
+      "name": "billing-portal",
+      "product_type": "Applications",
+      "kind": "app",
+      "criticality": "high",
+      "criticality_weight": 4,
+      "tags": ["kind:app", "scan:nuclei", "scan:zap", "scan:trivy"],
+      "targets": {
+        "prod_url": "https://billing.example.com",
+        "preprod_url": "https://billing-preprod.example.com",
+        "repo": "https://github.com/acme/billing",
+        "repo_ref": "main",
+        "images": ["ghcr.io/acme/billing:latest"],
+        "servers": ["web-01", "db-01"],
+        "hosts": [],
+        "wazuh_agents": []
+      },
+      "credential_ref": "billing",
+      "tool_options": { "zap": { "exclude": ["/logout"] } },
+      "schedule": [
+        {"tool":"nuclei","profile":"passive","env":"prod",
+         "target":"prod_url","every":"3d"},
+        {"tool":"nuclei","profile":"standard","env":"preprod",
+         "target":"preprod_url","every":"3d"},
+        {"tool":"zap","profile":"full","env":"preprod",
+         "target":"preprod_url","every":"14d"},
+        {"tool":"trivy","profile":"image","env":"prod",
+         "target":"images","every":"7d"}
+      ],
+      "errors": [],
+      "warnings": []
+    }
+  ]
+}
+
+DERIVATION: schedule = (tags) x (cadence_defaults in aspm.yml) x
+(cadence_override from YAML) x (manifest profiles' applies_to/env).
+scan:off yields an empty schedule. Sync runs every 30 min (and via
+`aspm assets sync`). Use Dojo API /api/v2/products/ with pagination;
+read tags, prod_type, business_criticality, description.
+
+DELETED/RENAMED PRODUCTS: if a product disappears or is renamed, its
+history in the orchestrator DB stays; the scheduler simply stops
+scheduling it. Warn when a name known in state.db is missing.
+
+=====================================================================
+END OF FILE 1
+=====================================================================

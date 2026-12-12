@@ -1,0 +1,388 @@
+=====================================================================
+ASPM HANDOFF FILE 4 OF 6: OPEN ITEMS, IMPROVEMENT POINTS,
+                          IMPLEMENTATION CHECKLIST
+=====================================================================
+Prerequisite: files 0-3.
+NOTE: sections 6-10 at the end are a chronological build log (phase 7 is described only in file 5). The CURRENT state and the
+ordered next steps are in ASPM_05_CURRENT_STATE_AND_NEXT_STEPS.txt (authoritative).
+
+---------------------------------------------------------------------
+1. OPEN ITEMS (need an answer or an action from the owner)
+---------------------------------------------------------------------
+O1  VM-1 sizing: owner has 8 GB RAM / 4 vCPU (interpreted). Design
+    recommends 16 GB RAM / 4+ vCPU / 100 GB+ disk. Confirm the final
+    size. At 8 GB use global concurrency 1 and expect memory pressure.
+O2  Company palette (hex codes) and logo for the PDF reports.
+O3  WPScan API token. Owner has none (free tier, 6-7 WordPress sites).
+    A free account token is needed for vulnerability data (about 25
+    requests/day [VERIFY]). Without it WPScan reports versions but no
+    vulnerabilities. Action: register a free token; monitor whether
+    the daily quota covers weekly scans of 6-7 sites; otherwise stagger
+    sites across days or buy a plan.
+O4  Email settings: SMTP server and sender; recipient addresses of the
+    support mailing list, the Executive Director and the General
+    Director.
+O5  GitHub fine-grained PAT (read-only Contents on the selected repos)
+    to create and store as a secret; list of repos.
+O6  Wazuh: confirm version (4.8+ assumed for the vulnerability index),
+    read-only indexer user, agent names, email alert rule levels for
+    FIM/SCA, and that SMTP works from the Wazuh VM.
+O7  ZAP per-asset exclusion mechanism (context file generation) and
+    which apps need authenticated profiles later.
+O8  Confirm the "Applications"/"Infrastructure" product types and
+    create them in Dojo; create the first real assets with tags and
+    description blocks.
+O9  Confirm preprod/prod parity process (accepted risk, decision D2).
+O10 Confirm Dependency-Track <-> DefectDojo integration setup
+    (credentials, product/engagement mapping).
+
+---------------------------------------------------------------------
+2. IMPROVEMENT POINTS (explicitly deferred, not forgotten)
+---------------------------------------------------------------------
+I1  DAILY METRIC SNAPSHOTS (owner decision: document as improvement).
+    Store daily counts by asset and priority, KEV count, SLA breaches,
+    open total in a metrics_daily table to give true trend history.
+    Without it, v1 trends are approximate (file 3 section 6.7). Note
+    that history cannot be rebuilt later, so building this early is
+    cheap insurance.
+I2  DOCKER SOCKET PROXY (owner decision: go direct for now). Place a
+    socket proxy between the orchestrator and Docker.
+I3  DEFECTDOJO DATABASE BACKUPS (deliberately skipped). Nightly
+    pg_dump plus a tested restore. Dojo is the only long-term store of
+    findings; accidental "docker compose down -v" would wipe it.
+I4  GVM from a separate external host (throwaway/small VPS) for a true
+    outside view; or lightweight alternative (Nmap with vulners script,
+    Naabu + Nuclei network templates, Dojo has an Nmap parser) if
+    resources become a problem. Less accurate (banner-based).
+I5  Nuclei prod allowlist of curated template IDs instead of tag
+    filtering.
+I6  ZAP authenticated profiles via the Automation Framework per app.
+I7  Trivy: misconfiguration and license scanning; generate SBOM once
+    and scan it with `trivy sbom` to save image pulls.
+I8  Dedicated secret scanner (Gitleaks/TruffleHog) including git
+    history.
+I9  Dev-side pipeline (GitHub Actions: Semgrep SAST, Trivy, ZAP after
+    staging) if the plan changes: private repos on GitHub Free cannot
+    use code scanning (Security tab) or enforced branch protection;
+    Actions workflows themselves still run (within a minutes quota).
+    Prefer reusable workflows and a GitHub App for delivery.
+I10 Dojo notifications for P1/P2 (owner decided: none for now).
+I11 Replace direct fine-grained PAT with a GitHub App.
+I12 Report enhancements: more metrics, charts, per-asset one-pagers.
+
+---------------------------------------------------------------------
+3. IMPLEMENTATION PHASES AND ACCEPTANCE TESTS
+---------------------------------------------------------------------
+When resuming, the owner will say "we are at phase N". Each phase
+lists deliverables and a test that must pass before moving on.
+
+PHASE 0 - FEASIBILITY SMOKE TESTS (before writing orchestrator code)
+  Do on the installed DefectDojo (and verify versions of all tools).
+  0.1 Import a sample Trivy JSON via /api/v2/import-scan/.
+  0.2 PATCH one finding: epss_score, epss_percentile, known_exploited,
+      kev_date, a tag prio:p1; custom metadata if possible.
+  0.3 Re-import (reimport-scan) the same file: values and tags
+      persist? duplicates absent? Document actual behavior.
+  0.4 List exact Dojo scan_type names for Trivy, Nuclei, ZAP, Wpscan,
+      OpenVAS, Generic Findings Import. Update file 2 if different.
+  0.5 Verify tool flags with -h on pinned images (Trivy, Nuclei, ZAP
+      incl. --client-spider, WPScan).
+  0.6 Check Wazuh state index document structure; check Dojo's native
+      Wazuh parser compatibility.
+  0.7 Check DT -> Dojo integration output (CVEs in vulnerability_ids?).
+  PASS: PATCH + reimport behavior known; all [VERIFY] names fixed.
+
+PHASE 1 - DOJO SETUP
+  Product types, tag convention, SLA config, dedup, notifications,
+  service account, roles (lead dev global role), sample assets.
+  PASS: 2 test assets visible via API with tags + YAML block.
+
+PHASE 2 - FOUNDATION CODE
+  Repo skeleton, Pydantic models, config loader, assets sync/validate
+  -> assets.json, manifest loader/validator, SQLite state, `aspm doctor`,
+  `aspm assets ...`, `aspm tools ...`, `aspm run --dry-run`.
+  PASS: unit tests for asset parsing (valid, invalid, scan:off, missing
+  inputs); dry-run prints correct commands for a sample asset.
+
+PHASE 3 - TRIVY + NUCLEI END TO END
+  Docker runner, pipeline (run -> collect -> import), per-target
+  tests, reimport, run records, retries, timeouts, concurrency.
+  PASS: a real scan lands in Dojo under <tool>-<env> engagement;
+  second run reimports without duplicates; killing a job marks timeout.
+
+PHASE 4 - ENRICHMENT ENGINE
+  Feed download/cache, formula + guard rule, daily job, post-import
+  hook, enrich_state diffing, `aspm enrich run`.
+  PASS: unit tests of file 3 section 1.4 worked examples; a KEV CVE
+  becomes P1; a rerun makes zero PATCH calls; stale-feed alert fires.
+
+PHASE 5 - SBOM AND DEPENDENCY-TRACK
+  CycloneDX generation (images + repos), DT upload with naming rules,
+  DT <-> Dojo integration, weekly refresh, `aspm sbom refresh`.
+  PASS: SBOM visible in DT under "<asset>/<image>"; DT alert email
+  received for a known-vulnerable component.
+
+PHASE 6 - REMAINING TOOLS
+  6a ZAP (client spider, window, exclusions), 6b WPScan (token, quota),
+  6c GVM (compose lifecycle, GMP runner, always-cleanup),
+  6d Wazuh pull + normalizer.
+  PASS per tool: findings in Dojo under the right engagement; GVM stack
+  is down after each run (even after a forced failure).
+
+PHASE 7 - SCHEDULER HARDENING AND ALERTS
+  Tick loop, staggering, windows, missed-run handling, stale-coverage
+  and other alerts (file 3 section 2.6), cleanup job (14-day raw
+  purge), run history retention.
+  PASS: simulated VM downtime causes a single catch-up run; every
+  alert type can be triggered in a test.
+
+PHASE 8 - EXECUTIVE REPORT
+  Data collectors (Dojo, DT, Wazuh, SQLite), metrics, Red/Amber/Green
+  rule, SLA by priority, English + French templates with company
+  palette/logo, PDF render, quarterly schedule, email to the two
+  directors, `aspm report generate`.
+  PASS: a report renders for test data in both languages; numbers
+  match manual counts in Dojo; email delivered.
+
+PHASE 9 - PRODUCTION HARDENING
+  Docker Compose for the whole stack on VM-1, resource limits, secrets,
+  log rotation, documentation/runbook, first production assets.
+  Revisit improvement points (I1-I12), especially I1, I2, I3.
+
+---------------------------------------------------------------------
+4. KNOWN RISKS (keep visible)
+---------------------------------------------------------------------
+R1  Preprod/prod parity: prod is only lightly (passively) scanned;
+    accuracy depends on parity. Accepted risk (D2).
+R2  Passive Nuclei on prod is best-effort low impact, not zero impact.
+R3  Single VM contention (Dojo + DT + scanners). Mitigation:
+    concurrency caps, windows, RAM upgrade (O1).
+R4  GVM source is the main VM (not true outside view) (D15).
+R5  Reimport may overwrite enrichment values (tested in phase 0;
+    post-import enrichment pass is the fix).
+R6  Tool flags, parser names and Greenbone object names are
+    version-dependent; verify before relying on them.
+R7  No Dojo backups: loss of Dojo volume loses all history.
+R8  Docker socket = root-equivalent access for the orchestrator.
+R9  WPScan quota/token (O3).
+R10 Every GVM/ZAP target needs documented scan authorization.
+
+---------------------------------------------------------------------
+5. RESUME PROTOCOL FOR THE NEXT AI TOOL
+---------------------------------------------------------------------
+1. Read files 0-4 fully before proposing changes.
+2. Do not reopen decisions D1-D30 unless the owner asks.
+3. Ask the owner which phase we are at and for the answers to open
+   items relevant to that phase.
+4. Never assume tool flags or parser names: verify them (phase 0).
+5. Keep the architecture rule: core code has no tool-specific logic;
+   everything tool-specific lives in tools/*.yml manifests.
+6. Report back with: what was built, which tests passed, which
+   [VERIFY]/[OPEN] items were resolved, and updates needed to these
+   files.
+=====================================================================
+END OF FILE 4
+=====================================================================
+
+
+---------------------------------------------------------------------
+6. PHASE 0 RESULTS (run 2026-10-25 on the owner's Dojo)
+---------------------------------------------------------------------
+STATUS: PHASE 0 DONE for Dojo + tool flags. Remaining: 0.6 (Wazuh
+index document structure) and 0.7 (Dependency-Track -> Dojo output),
+to be done when Wazuh/DT are reachable (needed before phase 5/6d).
+
+DOJO SMOKE TEST: T1-T8 ALL PASSED.
+  - Scan type names all exist: Trivy Scan, Nuclei Scan, ZAP Scan,
+    Wpscan, OpenVAS Parser, Generic Findings Import.
+  - Reimport on a NON-existing test returns HTTP 201 and auto-creates
+    the engagement/test (auto_create_context). Keep the import-scan
+    fallback as a harmless safety net only.
+  - PATCH works for epss_score, epss_percentile, known_exploited,
+    kev_date, ransomware_used (boolean) and tags on Community edition.
+  - Reimport KEEPS patched EPSS/KEV values and prio tag; no duplicates.
+    (The post-import enrichment pass is still run as a safety net.)
+  - close_old_findings closes findings absent from a later scan.
+  - Findings expose vulnerability_ids as [{"vulnerability_id": "CVE-..."}].
+  - IMPLEMENTATION NOTE: findings already carry parser tags (e.g.
+    "debian", "os-pkgs"). When writing the priority tag, KEEP existing
+    tags, remove only tags starting with "prio:", then add the new one.
+
+TOOL VERSIONS TESTED (pinned in tools/*.yml):
+  Trivy 0.76.1 | Nuclei v3.11.1 | ZAP 2.17.0 (--client-spider present)
+  | WPScan 4.1.0
+  All planned flags exist EXCEPT wpscan --no-banner (not in 4.1.0);
+  removed from the wpscan manifest.
+  [VERIFY] before production: each pinned version should be at least
+  14 days old (check release dates), and the exact Docker tag name
+  must pull successfully (e.g. wpscanteam/wpscan:4.1.0).
+
+
+---------------------------------------------------------------------
+7. PHASE 1 AND PHASE 2 STATUS (2026-10-25)
+---------------------------------------------------------------------
+PHASE 1 (Dojo setup): DONE. Product types Applications and
+Infrastructure, service account aspm-orchestrator (Writer global role),
+sample products demo-webapp (kind:app, scan:trivy, high) and
+demo-server (kind:server, medium) verified via API; service account
+token can list products. Still to do by the owner when ready: SMTP in
+Dojo, notification settings per user, SLA configuration 7/30/90/180,
+lead dev Writer role (these do not block the build).
+
+PHASE 2 (foundation code): DONE and tested (21 unit tests pass; CLI
+smoke-tested against a fake paginated Dojo API). Project folder: aspm/
+  aspm/aspm/        config.py models.py dojo.py assets.py manifests.py
+                    render.py state.py cli.py
+  aspm/tools/       6 manifests (pinned: trivy 0.76.1, nuclei v3.11.1,
+                    zap 2.17.0, wpscan 4.1.0)
+  aspm/config/      aspm.yml (edit URL/SMTP/recipients)
+  aspm/tests/       pytest suite;  aspm/README.md
+Implemented commands: doctor, assets sync|validate|list|show,
+tools list|validate, schedule list, run --dry-run, config show, version.
+Design details worth knowing:
+  - Manifest images must be pinned (tag not latest/PIN) or loading fails.
+  - Out dir per job: data/runs/<date>/<asset>/<tool>/<profile>/<target-slug>/
+    (target slug added so several images of one asset do not collide).
+  - Optional placeholders secret.* and opts.* are dropped together with
+    their flag when empty (e.g. --api-token without WPSCAN_API_TOKEN).
+  - Trivy repo scans build the clone URL from GITHUB_TOKEN (masked in
+    dry-run output, never printed).
+  - Asset sync writes data/assets.json atomically; invalid assets are
+    kept with errors filled and skipped by the scheduler.
+NEXT: PHASE 3 - Trivy + Nuclei end to end (Docker runner, pipeline,
+Dojo import, run records, retries, timeouts, concurrency).
+
+
+---------------------------------------------------------------------
+8. PHASE 3 STATUS (built 2026-10-25; real-Docker test pending on VM-1)
+---------------------------------------------------------------------
+BUILT and unit-tested with fake Docker/Dojo (38 tests pass):
+  aspm/gate.py          concurrency gate in ONE immediate SQLite
+                        transaction (global 2, zap 1, gvm 1, zap/gvm
+                        exclusive); stale 'running' rows (>12h) are
+                        failed automatically; --force overrides.
+  aspm/importers.py     reimport-scan with fallback to import-scan on
+                        HTTP 400/404; sends close_old_findings=true,
+                        auto_create_context=true, test_title=<target>.
+  aspm/runner_docker.py runs the SAME `docker run` argv that --dry-run
+                        prints; container named aspm-<run>-<step>;
+                        killed on timeout; secrets passed through the
+                        process ENVIRONMENT (-e NAME), never in argv.
+  aspm/pipeline.py      claim -> run steps -> collect outputs -> import
+                        -> record. Statuses success|failed|timeout.
+                        Retries (--retries N): 10 min then 30 min.
+                        Outputs from Dependency-Track sink are KEPT but
+                        not uploaded (phase 5).
+  state.py              run records (insert/update/list/get/recover).
+  cli.py                run (real), runs list|show|logs|retry.
+DESIGN DECISIONS made in phase 3 (deviations marked *):
+  * Docker is driven through the docker CLI (subprocess), not the
+    Docker SDK (D27 said SDK): what dry-run prints is exactly what
+    runs. The future orchestrator container needs the docker CLI
+    binary + socket.
+  - Clean-scan handling: Nuclei writes no file when nothing is found.
+    Manifest field empty_content: "[]" makes the pipeline write a
+    placeholder and still import it, so Dojo closes old findings.
+    Dojo rejects EMPTY uploads, hence "[]" instead of an empty file.
+    [VERIFY] on real Dojo that the Nuclei parser accepts "[]".
+  - Every declared output must exist and be non-empty, else the run
+    fails (unless empty_content is declared).
+  - Out dir is chmod 777 so containers running as another uid can write.
+KNOWN LIMITATIONS / IMPROVEMENT POINTS:
+  - Files written by containers are owned by root; the 14-day cleanup
+    job (phase 7) must handle that (e.g. via a short docker run, or sudo).
+  - GITHUB_TOKEN appears in the clone container's argv, visible in `ps`
+    on VM-1 while it runs (log files are masked). Fix later: pass via
+    env + git credential helper, or use a GitHub App.
+  - ZAP runs as a non-root uid in its image: verify out-dir write access
+    in phase 6a.
+  - First run of each image includes the docker pull inside the job
+    timeout.
+NEXT STEP (owner): run on VM-1 and report results:
+  docker pull images; aspm doctor; aspm assets sync;
+  aspm run demo-webapp --tool trivy        (real scan + Dojo import)
+  aspm runs list; then check Dojo: engagement trivy-prod, test
+  nginx:1.25-alpine, findings present. Re-run: no duplicates.
+  Nuclei needs a real preprod/prod URL you are allowed to scan.
+
+
+---------------------------------------------------------------------
+9. PHASE 3 VERIFIED, PHASE 4 BUILT (2026-10-26)
+---------------------------------------------------------------------
+PHASE 3 VERIFIED ON VM-1: real Trivy scan of demo-webapp
+(nginx:1.25-alpine) imported into Dojo; second run created NO duplicates.
+Docker 29.7.2 works for the owner's user; WPSCAN_API_TOKEN is set
+(open item O3 closed). GITHUB_TOKEN still unset (needed only for private
+repo scans). Nuclei NOT yet tested on a real URL (owner to supply a
+URL they are authorized to scan, preferably preprod).
+SECURITY NOTE: the owner pasted a Dojo API token into the chat; it must
+be regenerated (Dojo user menu > API v2 Key). Never paste secrets.
+
+PHASE 4 BUILT and unit-tested (72 tests pass; real feed download and
+real Dojo enrichment still to be verified on VM-1):
+  aspm/scoring.py   formulas, bands, guard rule (pure functions)
+  aspm/feeds.py     EPSS (epss.cyentia.com csv.gz) + CISA KEV json
+                    download, validation (>=50k EPSS / >=500 KEV records
+                    else the old cache is kept), atomic cache replace,
+                    feed_state records. [VERIFY] both URLs on first run.
+  aspm/enrich.py    Enricher.run_all (daily pass; product of a finding
+                    resolved via engagements+tests lookups, no reliance
+                    on special Dojo filters) and run_for_test (after each
+                    import). PATCHes only fields that differ -> second
+                    run makes zero PATCH calls. Preserves non-prio tags.
+  CLI               aspm enrich refresh|run [--dry-run]|status|explain
+                    doctor now warns when feeds are older than 3 days.
+  pipeline          enrichment runs after every import; a failure there
+                    is reported as a note and never fails the scan run.
+DESIGN DETAILS:
+  - CVE unknown to EPSS (very new CVE): percentile treated as 0 (lowest
+    exploit factor); epss fields are not written; the guard rule limits
+    under-scoring. KEV status still applies.
+  - Findings of products not in assets.json are skipped and counted.
+  - Multiple CVEs per finding: highest resulting score wins.
+  - Numeric score is kept in enrich_state (SQLite), the Dojo finding gets
+    the prio:pN tag. Reports (phase 8) read both.
+NEXT: owner runs on VM-1: pip install -e '.[dev]' && pytest (72),
+  aspm enrich refresh, aspm enrich run --dry-run, aspm enrich run,
+  then checks tags prio:pN and EPSS/KEV fields in Dojo; then phase 5
+  (SBOM + Dependency-Track) once Dependency-Track is installed.
+
+
+---------------------------------------------------------------------
+10. PHASE 3/4 CONFIRMED, PHASE 5 CODE BUILT (2026-10-26)
+---------------------------------------------------------------------
+CONFIRMED ON VM-1: Trivy (93 findings, no duplicates on rerun); Nuclei
+passive (clean scan, "[]" placeholder accepted by Dojo) and standard
+(5 findings, enriched); EPSS/KEV real feeds (395,308 / 1,756 records);
+enrichment idempotent (2nd run: 0 updated); prio tags + EPSS visible in
+Dojo; KEV path verified with CVE-2021-44228. Nuclei findings without a
+CVE get only the prio tag (EPSS applies to CVEs only, by design).
+FIXED during testing: (1) nuclei prepare step must NOT pass
+-disable-update-check (blocked the template download); (2) empty
+root-owned output files are now REPLACED, not overwritten (regression
+test uses a simulated PermissionError because root ignores chmod).
+RESOURCE DATA: Dojo containers use ~1.2 GB total (uwsgi ~740 MB, celery
+~370 MB). Docker reports 7.7 GiB host RAM. Owner will increase VM-1 RAM;
+recommendation 16 GB (12 GB minimum with Dojo + Dependency-Track).
+Dependency-Track memory: official v4.14 docs list API server min 2 GB /
+recommended 8 GB; other sources and some versions require >= 4 GB heap;
+the default compose caps it at 4 GB. Plan >= 4 GB (default 6 GB here).
+PHASE 5 CODE (84 tests pass, tested against a fake DT):
+  aspm/dtrack.py   client: POST /api/v1/bom (multipart, autoCreate=true),
+                   ping via /api/v1/project. [VERIFY] on the real DT.
+                   (Handoff file 2 said PUT; POST multipart is used.)
+  pipeline         uploads each dependency_track output after the Dojo
+                   import. Project = "<asset>/<image repo>", VERSION = image
+                   tag (repo: repo_ref) so a new tag is a new version of the
+                   same project (refines decision D23). DT failure marks the
+                   run failed (retry is safe: Dojo reimport is idempotent).
+                   If DT_TOKEN is unset: SBOM kept, upload skipped, note.
+  CLI              aspm sbom refresh <asset>; doctor checks Dependency-Track.
+  deploy/dependency-track/  docker-compose.yml (+PostgreSQL), .env.example,
+                   README (install, API key, permissions, SMTP).
+NEXT (owner): upgrade RAM -> install DT -> create API key -> export
+DT_TOKEN -> `aspm doctor` -> `aspm run demo-webapp --tool trivy` ->
+check project demo-webapp/nginx (version 1.25-alpine) in the DT UI.
+THEN phase 0.7: configure DT's DefectDojo integration (DT Administration >
+Integrations; per-project settings, to be verified) and check how DT
+findings arrive in Dojo (CVEs in vulnerability_ids? product/engagement).

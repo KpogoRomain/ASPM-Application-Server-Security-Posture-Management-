@@ -1,0 +1,51 @@
+# ASPM tool manifest - Trivy (images + repos, SBOM generation)
+# image: replace PIN with a version >= 2 weeks old, after phase 0 checks.
+name: trivy
+manifest_version: 1
+cadence: 7d                    # default interval; config/aspm.yml cadence_defaults overrides it
+image: "aquasec/trivy:0.76.1"
+runner: docker
+forbidden_tags: ["type:wordpress"]   # WordPress assets are URL-only: nothing to scan with Trivy
+limits: {cpu: "2", memory: 3g, timeout: 20m}
+ok_exit_codes: [0]
+volumes:
+  - {name: trivy-cache, mount: /root/.cache, persistent: true}
+env: [TRIVY_USERNAME, TRIVY_PASSWORD]   # only for private registries
+profiles:
+  image:
+    applies_to: images
+    env: prod
+    foreach: true
+    steps:
+      - name: vuln-scan
+        args: [image, --scanners, vuln, --format, json,
+               --output, /out/trivy-image.json, --timeout, 15m,
+               --no-progress, "{{target}}"]
+      - name: sbom
+        args: [image, --format, cyclonedx,
+               --output, /out/sbom-image.cdx.json,
+               --no-progress, "{{target}}"]
+    outputs:
+      - {file: trivy-image.json, sink: defectdojo,
+         dojo_scan_type: "Trivy Scan", test_title: "{{target}}"}
+      - {file: sbom-image.cdx.json, sink: dependency_track,
+         project: "{{asset.name}}/{{target}}"}
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: vuln-secret-scan
+        args: [fs, --scanners, "vuln,secret", --format, json,
+               --output, /out/trivy-repo.json, --no-progress, /src]
+      - name: sbom
+        args: [fs, --format, cyclonedx,
+               --output, /out/sbom-repo.cdx.json, /src]
+    outputs:
+      - {file: trivy-repo.json, sink: defectdojo,
+         dojo_scan_type: "Trivy Scan", test_title: "repo"}
+      - {file: sbom-repo.cdx.json, sink: dependency_track,
+         project: "{{asset.name}}/repo"}

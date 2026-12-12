@@ -1,0 +1,29 @@
+--- a/frontend/vite.config.ts
++++ b/frontend/vite.config.ts
+@@ -9,6 +9,8 @@
+   return {
+     // The mock worker lives in dev-worker/, never in public/, and is served in development only.
+     plugins: [react(), tailwindcss(), mockWorkerPlugin("dev-worker")],
++    // Built files go to /static/, NOT /assets/: the app has its own pages at /assets and /assets/<name>.
++    build: { assetsDir: "static" },
+     server: {
+       // Same origin for the browser, so session and CSRF cookies work in development.
+       proxy: { "/api": { target: env.API_PROXY_TARGET || "http://127.0.0.1:8000" } },
+--- a/frontend/scripts/check-dist.mjs
++++ b/frontend/scripts/check-dist.mjs
+@@ -1,8 +1,14 @@
+ // Run after `vite build`: fails when the production build contains development-only mock files.
++import { existsSync } from "node:fs";
+ import { resolve } from "node:path";
+ import { findMockTraces } from "./dist-guard.mjs";
+ 
+-const problems = findMockTraces(resolve(process.argv[2] ?? "dist"));
++const dist = resolve(process.argv[2] ?? "dist");
++const problems = findMockTraces(dist);
++// The app has pages at /assets and /assets/<name>: built files must never be served from a folder called "assets".
++if (existsSync(resolve(dist, "assets"))) {
++  problems.push("dist/assets exists: it would collide with the app's /assets pages (build.assetsDir must be 'static')");
++}
+ if (problems.length > 0) {
+   console.error(`dist check failed:\n- ${problems.join("\n- ")}`);
+   process.exit(1);

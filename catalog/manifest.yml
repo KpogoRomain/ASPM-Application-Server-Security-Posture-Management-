@@ -1,0 +1,1518 @@
+# ASPM TOOL MANIFEST CATALOGUE: every Docker-ready tool of the DefectDojo supported-tools list
+# Generated 2026-11-10 from defectdojo-supported-tools-docker.xlsx (139 entries -> 118 manifests).
+#
+# HOW TO USE
+#  1. Split it:   python split_manifests.py manifest.yml      (writes tools/catalog/<name>.yml, which the loader ignores)
+#  2. Pick a tool, copy tools/catalog/<name>.yml to tools/<name>.yml.
+#  3. PIN THE IMAGE: replace :PIN with a real tag at least 2 weeks old. The loader rejects PIN on purpose,
+#     so `aspm tools validate` fails until you do. I could not check registries from here: no tag is invented.
+#  4. Check args: `docker inspect --format '{{.Config.Entrypoint}}' <image:tag>` (args assume the ENTRYPOINT is the tool;
+#     semgrep has none), then `<tool> --help`.
+#  5. Check scan types: python check_scan_types.py manifest.yml --url http://DOJO --token ... (exact names, version dependent).
+#  6. aspm run <asset> --tool <name> --dry-run, then --no-import, then a real run (see the adding-a-tool checklist).
+#
+# STATUS LEGEND (manifests / DefectDojo entries covered)
+#  READY                   15 /  16   Should run once the image tag is pinned. Args are well known.
+#  READY-VERIFY            19 /  19   Complete manifest, but some flags or the Dojo scan type are from memory: run --dry-run and read the tool's --help.
+#  NEEDS-SETUP             12 /  15   Complete manifest; also needs credentials, a config file, a wordlist, a model file... (see NOTE lines).
+#  NEEDS-STDOUT-CAPTURE    22 /  22   The tool prints its report to stdout only. The runner needs a feature to save a step's stdout to /out.
+#  NEEDS-NEW-ASSET-KIND     4 /   6   Needs a cluster / cloud account target the asset model does not have (commented sketch).
+#  NEEDS-INFRASTRUCTURE     5 /   5   A real CLI, but it depends on inputs the stack lacks (compliance profiles, Terraform plans, vulnerability databases, SaaS tokens). Commented explanation only.
+#  NEEDS-SETUP-LICENSED    10 /  17   Commercial product needing a licence/server; nothing runnable without one (commented explanation).
+#  NOT-ONE-SHOT            24 /  32   A platform, daemon or CI artifact, not a scan job. Commented explanation + how to get its data into Dojo.
+#  ALREADY-SHIPPED          7 /   7   Already in tools/ (trivy, nuclei, zap, wpscan, wazuh, gvm) or a platform you run. Not repeated.
+#
+# Duplicated Dojo entries share ONE manifest (one file per tool): Prowler x3, JFrog x4, GitLab x6, Anchore x4,
+# Snyk x2, Semgrep x2, Checkmarx x2, SonarQube x2, MobSF x2, Fleet x2, NeuVector x2, Burp DAST x2.
+# Defaults I chose: secrets/SAST/deps on repo (env prod); active web scanners on preprod only (decision D2);
+# passive ones (testssl, httpx, humble, ssh-audit) on prod.
+
+=========================================================
+
+# FILE: 2ms.yml   -> tools/catalog/2ms.yml
+# TOOL: 2ms (Too Many Secrets, Checkmarx)
+# STATUS: READY-VERIFY
+# COVERS: 2ms (Too Many Secrets)
+# NOTE: Flags from memory: confirm with `docker run --rm <image> git --help`.
+name: 2ms
+manifest_version: 1
+cadence: 7d
+image: "checkmarx/2ms:4.9.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [git, /src, --report-path, /out/2ms.json, --ignore-on-exit, results]
+    outputs:
+      - {file: 2ms.json, sink: defectdojo, dojo_scan_type: "2ms Scan",
+         test_title: "repo", empty_content: '{}'}     # [VERIFY scan type]
+
+
+=========================================================
+
+# FILE: grype.yml   -> tools/catalog/grype.yml
+# TOOL: Grype (Anchore)
+# STATUS: READY
+# COVERS: Anchore Grype
+# NOTE: Overlaps with Trivy on the same images: expect duplicate CVEs in Dojo (open item O11).
+name: grype
+manifest_version: 1
+cadence: 7d
+image: "anchore/grype:v0.121.2"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "2", memory: 2g, timeout: 20m}
+ok_exit_codes: [0]
+volumes:
+  - {name: grype-db, mount: /root/.cache/grype, persistent: true}
+profiles:
+  image:
+    applies_to: images
+    env: prod
+    foreach: true
+    steps:
+      - name: scan
+        args: ["{{target}}", -o, "json=/out/grype.json"]
+    outputs:
+      - {file: grype.json, sink: defectdojo, dojo_scan_type: "Anchore Grype",
+         test_title: "{{target}}"}
+
+
+=========================================================
+
+# FILE: bandit.yml   -> tools/catalog/bandit.yml
+# TOOL: Bandit (Python)
+# STATUS: READY
+# COVERS: Bandit
+name: bandit
+manifest_version: 1
+cadence: 7d
+image: "ghcr.io/pycqa/bandit/bandit@sha256:2af36b230e3e7e816812c03157e5b86ed89f26611248994987fe694d72b9044d"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [-r, /src, -f, json, -o, /out/bandit.json, --exit-zero]
+    outputs:
+      - {file: bandit.json, sink: defectdojo, dojo_scan_type: "Bandit Scan",
+         test_title: "repo", empty_content: '{"results": []}'}
+
+=========================================================
+
+# FILE: bearer.yml   -> tools/catalog/bearer.yml
+# TOOL: Bearer CLI
+# STATUS: READY-VERIFY
+# COVERS: Bearer CLI
+name: bearer
+manifest_version: 1
+cadence: 7d
+image: "bearer/bearer:2.1.2"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [scan, /src, --format, json, --output, /out/bearer.json, --exit-code, "0", --quiet]
+    outputs:
+      - {file: bearer.json, sink: defectdojo, dojo_scan_type: "Bearer CLI",
+         test_title: "repo"}
+
+
+=========================================================
+
+# FILE: brakeman.yml   -> tools/catalog/brakeman.yml
+# TOOL: Brakeman (Ruby on Rails)
+# STATUS: READY
+# COVERS: Brakeman Scan
+# NOTE: Only for Rails applications.
+name: brakeman
+manifest_version: 1
+cadence: 7d
+image: "presidentbeef/brakeman:v8.1.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 3]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [-q, -f, json, -o, /out/brakeman.json, --no-exit-on-warn, --no-exit-on-error, -p, /src]
+    outputs:
+      - {file: brakeman.json, sink: defectdojo, dojo_scan_type: "Brakeman Scan",
+         test_title: "repo"}
+
+
+=========================================================
+
+# FILE: cfn-nag.yml   -> tools/catalog/cfn-nag.yml
+# TOOL: cfn-nag (CloudFormation)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: cfn-nag
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: Only for CloudFormation templates.
+name: cfn-nag
+manifest_version: 1
+cadence: 7d
+image: "stelligent/cfn_nag:PIN"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1, 2]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [--input-path, /src, --output-format, json]
+    outputs:
+      - {file: cfn-nag.json, sink: defectdojo, dojo_scan_type: "cfnnag Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: checkmarx.yml   -> tools/catalog/checkmarx.yml
+# TOOL: Checkmarx One (AST CLI)
+# STATUS: NEEDS-SETUP
+# COVERS: Checkmarx One Scan; Checkmarx CxFlow SAST (see note)
+# NOTE: LICENSED product: needs a Checkmarx One tenant. Flags from memory: check `cx scan create --help`.
+# NOTE: CxFlow (entry 20) is a server-side bridge between CI and Checkmarx, not a scan command: not modelled here.
+name: checkmarx
+manifest_version: 1
+cadence: 7d
+image: "checkmarx/ast-cli:2.3.68"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 60m}
+ok_exit_codes: [0, 1]
+env: [CX_BASE_URI, CX_CLIENT_ID, CX_CLIENT_SECRET]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [scan, create, --project-name, "{{asset.name}}", -s, /src, --branch, "{{asset.repo_ref}}", --report-format, json,
+               --output-name, cx-results, --output-path, /out]
+    outputs:
+      - {file: cx-results.json, sink: defectdojo, dojo_scan_type: "Checkmarx One Scan",
+         test_title: "repo"}
+
+=========================================================
+
+# FILE: checkov.yml   -> tools/catalog/checkov.yml
+# TOOL: Checkov (IaC: Terraform, CloudFormation, K8s, Dockerfile...)
+# STATUS: READY
+# COVERS: Checkov Report
+# NOTE: Checkov writes /out/results_json.json (the file name is fixed by Checkov).
+name: checkov
+manifest_version: 1
+cadence: 7d
+image: "bridgecrew/checkov:3.3.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 2g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [-d, /src, --output, json, --output-file-path, /out, --soft-fail, --quiet]
+    outputs:
+      - {file: results_json.json, sink: defectdojo, dojo_scan_type: "Checkov Scan",
+         test_title: "repo"}
+
+
+=========================================================
+
+# FILE: clamav.yml   -> tools/catalog/clamav.yml
+# TOOL: ClamAV (antivirus scan of a checkout)
+# STATUS: READY-VERIFY
+# COVERS: ClamAV
+# NOTE: Checks a repo/artifact checkout for malware signatures. The official image starts daemons from its entrypoint: confirm that passing `clamscan ...` runs it directly. Check the Dojo parser name and log format.
+name: clamav
+manifest_version: 1
+cadence: 7d
+image: "clamav/clamav:1.5.3-debian"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [clamscan, -r, --infected, --log=/out/clamav.log, /src]
+    outputs:
+      - {file: clamav.log, sink: defectdojo, dojo_scan_type: "ClamAV Scan",
+         test_title: "repo", empty_content: ''}     # [VERIFY scan type]
+
+
+=========================================================
+
+# FILE: conftest.yml   -> tools/catalog/conftest.yml
+# TOOL: Conftest (OPA policies on config files)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: Conftest
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: Needs your own Rego policies (here: a policy/ folder in the repo).
+name: conftest
+manifest_version: 1
+cadence: 7d
+image: "openpolicyagent/conftest:PIN"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [test, /src, --policy, /src/policy, --output, json, --all-namespaces]
+    outputs:
+      - {file: conftest.json, sink: defectdojo, dojo_scan_type: "Conftest Parser",
+         test_title: "repo"}
+
+
+=========================================================
+
+# FILE: dalfox.yml   -> tools/catalog/dalfox.yml
+# TOOL: Dalfox (XSS scanner)
+# STATUS: READY-VERIFY
+# COVERS: Dalfox
+# NOTE: Sends XSS payloads: preprod only.
+name: dalfox
+manifest_version: 1
+cadence: 14d
+image: "hahwul/dalfox:v3.2.4"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  standard:
+    applies_to: preprod_url
+    env: preprod
+    steps:
+      - name: scan
+        args: [url, "{{target}}", --format, json, -o, /out/dalfox.json, --silence, --skip-bav]
+    outputs:
+      - {file: dalfox.json, sink: defectdojo, dojo_scan_type: "Dalfox Scan",
+         test_title: "{{target}}", empty_content: '[]'}     # [VERIFY scan type]
+
+
+=========================================================
+
+# FILE: dependency-check.yml   -> tools/catalog/dependency-check.yml
+# TOOL: OWASP Dependency-Check
+# STATUS: READY
+# COVERS: Dependency Check
+# NOTE: Needs a free NVD API key (nvd.nist.gov/developers/request-an-api-key): without it the NVD download takes hours.
+# NOTE: The database lives in the odc-data volume; `prepare` refreshes it before each run, scans use --noupdate.
+name: dependency-check
+manifest_version: 1
+cadence: 7d
+image: "owasp/dependency-check:13.0.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "2", memory: 4g, timeout: 60m}
+ok_exit_codes: [0]
+env: [NVD_API_KEY]
+volumes:
+  - {name: odc-data, mount: /usr/share/dependency-check/data, persistent: true}
+prepare:
+  - args: [--updateonly, --nvdApiKey, "{{secret.NVD_API_KEY}}"]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [--scan, /src, --format, XML, --out, /out, --project, "{{asset.name}}", --noupdate,
+               --nvdApiKey, "{{secret.NVD_API_KEY}}"]
+    outputs:
+      - {file: dependency-check-report.xml, sink: defectdojo, dojo_scan_type: "Dependency Check Scan",
+         test_title: "repo"}
+
+
+=========================================================
+
+# FILE: dockle.yml   -> tools/catalog/dockle.yml
+# TOOL: Dockle (container image lint)
+# STATUS: READY
+# COVERS: Dockle Report
+# NOTE: Pulls the image from its registry itself (no Docker socket). Private registries: set DOCKLE_USERNAME / DOCKLE_PASSWORD in env.
+name: dockle
+manifest_version: 1
+cadence: 7d
+image: "goodwithtech/dockle:v0.4.15"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 15m}
+ok_exit_codes: [0]
+profiles:
+  image:
+    applies_to: images
+    env: prod
+    foreach: true
+    steps:
+      - name: scan
+        args: [--format, json, --output, /out/dockle.json, --exit-code, "0", "{{target}}"]
+    outputs:
+      - {file: dockle.json, sink: defectdojo, dojo_scan_type: "Dockle Scan",
+         test_title: "{{target}}"}
+
+
+=========================================================
+
+# FILE: ggshield.yml   -> tools/catalog/ggshield.yml
+# TOOL: ggshield (GitGuardian CLI)
+# STATUS: NEEDS-SETUP
+# COVERS: Ggshield
+# NOTE: Needs a GitGuardian API key (free tier exists). The CLI sends hashed/matched secrets to GitGuardian's API.
+name: ggshield
+manifest_version: 1
+cadence: 7d
+image: "gitguardian/ggshield:v1.56.1"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+env: [GITGUARDIAN_API_KEY]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [secret, scan, path, /src, --recursive, --json, --output, /out/ggshield.json, --exit-zero]
+    outputs:
+      - {file: ggshield.json, sink: defectdojo, dojo_scan_type: "Ggshield Scan",
+         test_title: "repo", empty_content: '{}'}
+
+
+=========================================================
+
+# FILE: gitleaks.yml   -> tools/catalog/gitleaks.yml
+# TOOL: Gitleaks
+# STATUS: READY
+# COVERS: Gitleaks
+# NOTE: Full clone (no --depth): secrets also live in git history.
+# NOTE: Newer releases prefer `gitleaks git` / `gitleaks dir`; `detect` still works but is deprecated.
+name: gitleaks
+manifest_version: 1
+cadence: 7d
+image: "zricethezav/gitleaks:v8.30.1"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [detect, --source, /src, --report-format, json, --report-path, /out/gitleaks.json,
+               --exit-code, "0", --no-banner]
+    outputs:
+      - {file: gitleaks.json, sink: defectdojo, dojo_scan_type: "Gitleaks Scan",
+         test_title: "repo", empty_content: '[]'}
+
+=========================================================
+
+# FILE: gobuster.yml   -> tools/catalog/gobuster.yml
+# TOOL: Gobuster (content discovery)
+# STATUS: NEEDS-SETUP
+# COVERS: Gobuster
+# NOTE: Needs a wordlist: populate the `wordlists` volume (e.g. SecLists common.txt) first. Brute-forces paths: preprod only. Check whether Dojo's parser expects plain text or JSON output.
+name: gobuster
+manifest_version: 1
+cadence: 14d
+image: "ghcr.io/oj/gobuster@sha256:9c5af80204e74425d16e570d35a3efa34a72d5e6884951eafc34e74cecd610bc"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+volumes:
+  - {name: wordlists, mount: /wordlists, persistent: true}
+profiles:
+  standard:
+    applies_to: preprod_url
+    env: preprod
+    steps:
+      - name: scan
+        args: [dir, -u, "{{target}}", -w, /wordlists/common.txt, -o, /out/gobuster.txt, -q, --no-progress]
+    outputs:
+      - {file: gobuster.txt, sink: defectdojo, dojo_scan_type: "Gobuster Scan",
+         test_title: "{{target}}"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: gosec.yml   -> tools/catalog/gosec.yml
+# TOOL: Gosec (Go)
+# STATUS: READY
+# COVERS: Gosec Scanner
+# NOTE: Only for Go code. Gosec needs the Go toolchain to resolve packages: the image has it.
+name: gosec
+manifest_version: 1
+cadence: 7d
+image: "securego/gosec:2.24.6"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [-fmt=json, -out=/out/gosec.json, -no-fail, "/src/..."]
+    outputs:
+      - {file: gosec.json, sink: defectdojo, dojo_scan_type: "Gosec Scanner",
+         test_title: "repo"}
+
+
+=========================================================
+
+# FILE: horusec.yml   -> tools/catalog/horusec.yml
+# TOOL: Horusec
+# STATUS: READY-VERIFY
+# COVERS: Horusec
+# NOTE: --disable-docker limits it to the analysers that need no Docker socket.
+name: horusec
+manifest_version: 1
+cadence: 7d
+image: "horuszup/horusec-cli:sha256-d39f8c9558ac50e7109e73d90b60af9dc593bfde2a068efae0f0391d9eb24e25.sig"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "2", memory: 2g, timeout: 40m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [start, -p, /src, -o, json, -O, /out/horusec.json, --disable-docker, --return-error=false]
+    outputs:
+      - {file: horusec.json, sink: defectdojo, dojo_scan_type: "Horusec Scan",
+         test_title: "repo"}
+
+
+=========================================================
+
+# FILE: humble.yml   -> tools/catalog/humble.yml
+# TOOL: Humble (HTTP security headers)
+# STATUS: READY-VERIFY
+# COVERS: Humble Report
+# NOTE: One request per URL: safe for production. The output file name is chosen by Humble: check it.
+name: humble
+manifest_version: 1
+cadence: 7d
+image: "ghcr.io/rfc-st/humble:1.67"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  headers:
+    applies_to: prod_url
+    env: prod
+    steps:
+      - name: scan
+        args: [-u, "{{target}}", -o, json, -of, /out/]
+    outputs:
+      - {file: humble.json, sink: defectdojo, dojo_scan_type: "Humble Json Importer",
+         test_title: "{{target}}"}     # [VERIFY scan type]
+
+
+=========================================================
+
+# FILE: kics.yml   -> tools/catalog/kics.yml
+# TOOL: KICS (IaC, Checkmarx)
+# STATUS: READY
+# COVERS: KICS Scanner
+# NOTE: --ignore-on-exit results keeps the exit code at 0 when issues are found.
+name: kics
+manifest_version: 1
+cadence: 7d
+image: "checkmarx/kics:v2.2.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 2g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [scan, -p, /src, -o, /out, --report-formats, json, --output-name, kics, --ignore-on-exit, results, --no-progress]
+    outputs:
+      - {file: kics.json, sink: defectdojo, dojo_scan_type: "KICS Scan",
+         test_title: "repo"}
+
+=========================================================
+
+# FILE: kingfisher.yml   -> tools/catalog/kingfisher.yml
+# TOOL: Kingfisher (MongoDB)
+# STATUS: READY-VERIFY
+# COVERS: Kingfisher
+# NOTE: Kingfisher exits non-zero when it finds something; the exit codes above are a guess: check them and adjust ok_exit_codes.
+name: kingfisher
+manifest_version: 1
+cadence: 7d
+image: "ghcr.io/mongodb/kingfisher:2.15.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 200, 205]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [scan, /src, --format, json, --output, /out/kingfisher.json]
+    outputs:
+      - {file: kingfisher.json, sink: defectdojo, dojo_scan_type: "Kingfisher Scan",
+         test_title: "repo", empty_content: '{}'}     # [VERIFY scan type]
+
+
+=========================================================
+
+# FILE: kube-score.yml   -> tools/catalog/kube-score.yml
+# TOOL: kube-score (K8s manifests)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: kube-score
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: Takes file paths, not a folder (no shell glob): edit the path, or list several files.
+name: kube-score
+manifest_version: 1
+cadence: 7d
+image: "zegl/kube-score:v1.20.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [score, /src/k8s/deployment.yaml, -o, json]
+    outputs:
+      - {file: kube-score.json, sink: defectdojo, dojo_scan_type: "kube-score Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: kubeaudit.yml   -> tools/catalog/kubeaudit.yml
+# TOOL: kubeaudit (K8s manifests)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: Kubeaudit Scan
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: Manifest mode shown. Cluster mode needs a kubeconfig (see the cluster sketches).
+name: kubeaudit
+manifest_version: 1
+cadence: 7d
+image: "shopify/kubeaudit:v0.21"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 2]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [all, -f, /src/k8s/deployment.yaml, -k, json]
+    outputs:
+      - {file: kubeaudit.json, sink: defectdojo, dojo_scan_type: "Kubeaudit Scan",
+         test_title: "repo"}
+
+=========================================================
+
+# FILE: kube-hunter.yml   -> tools/catalog/kube-hunter.yml
+# TOOL: kube-hunter (remote Kubernetes probe)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: kubeHunter Scanner
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: ACTIVE probing of a cluster's API server and kubelets: only against clusters you own, never production without approval. Aqua has marked kube-hunter as maintenance-only.
+name: kube-hunter
+manifest_version: 1
+cadence: 7d
+image: "aquasec/kube-hunter:0.6.8"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  scan:
+    applies_to: hosts
+    env: prod
+    foreach: true
+    steps:
+      - name: scan
+        args: [--remote, "{{target}}", --report, json, --log, none]
+    outputs:
+      - {file: kube-hunter.json, sink: defectdojo, dojo_scan_type: "kubeHunter Scan",
+         test_title: "{{target}}"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: kube-linter.yml   -> tools/catalog/kube-linter.yml
+# TOOL: KubeLinter (K8s manifests in a repo)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: KubeLinter
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+name: kube-linter
+manifest_version: 1
+cadence: 7d
+image: "stackrox/kube-linter:v0.8.3"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [lint, /src, --format, json]
+    outputs:
+      - {file: kube-linter.json, sink: defectdojo, dojo_scan_type: "KubeLinter Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: kubescape.yml   -> tools/catalog/kubescape.yml
+# TOOL: Kubescape (Kubernetes manifests in a repo)
+# STATUS: READY-VERIFY
+# COVERS: Kubescape Scanner
+# NOTE: This scans the YAML manifests/Helm charts committed in the repo (no cluster needed). Scanning a live cluster is a different job (needs kubeconfig, see the cluster sketches).
+name: kubescape
+manifest_version: 1
+cadence: 7d
+image: "quay.io/kubescape/kubescape:v4.0.16"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 2g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [scan, /src, --format, json, --output, /out/kubescape.json]
+    outputs:
+      - {file: kubescape.json, sink: defectdojo, dojo_scan_type: "Kubescape JSON Importer",
+         test_title: "repo"}
+
+=========================================================
+
+# FILE: kubesec.yml   -> tools/catalog/kubesec.yml
+# TOOL: kubesec (K8s manifests)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: kubesec
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: Takes file paths, not a folder: edit the path.
+name: kubesec
+manifest_version: 1
+cadence: 7d
+image: "kubesec/kubesec:v2.15.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 2]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [scan, /src/k8s/deployment.yaml]
+    outputs:
+      - {file: kubesec.json, sink: defectdojo, dojo_scan_type: "Kubesec Scan",
+         test_title: "repo"}
+
+
+=========================================================
+
+# FILE: legitify.yml   -> tools/catalog/legitify.yml
+# TOOL: Legitify (GitHub/GitLab organisation posture)
+# STATUS: NEEDS-SETUP
+# COVERS: Legitify
+# NOTE: Audits an ORGANISATION's settings (branch protection, 2FA, secrets...). Set per asset: legitify: {org: my-org}. Flags unverified.
+name: legitify
+manifest_version: 1
+cadence: 7d
+image: "ghcr.io/legit-labs/legitify:1.0.11"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+env: [GITHUB_TOKEN]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: scan
+        args: [analyze, --namespace, "{{opts.legitify.org}}", --scm, github, --token, "{{secret.GITHUB_TOKEN}}",
+               --output-format, json, --output-file, /out/legitify.json]
+    outputs:
+      - {file: legitify.json, sink: defectdojo, dojo_scan_type: "Legitify Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: meterian.yml   -> tools/catalog/meterian.yml
+# TOOL: Meterian
+# STATUS: NEEDS-SETUP
+# COVERS: Meterian Scanner
+# NOTE: Commercial: needs a Meterian token. --cwd is an assumption: confirm how the image picks the project folder.
+name: meterian
+manifest_version: 1
+cadence: 7d
+image: "meterian/cli:2.4.101"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+env: [METERIAN_API_TOKEN]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: ["--cwd=/src", "--report-json=/out/meterian.json"]
+    outputs:
+      - {file: meterian.json, sink: defectdojo, dojo_scan_type: "Meterian Scan",
+         test_title: "repo"}
+
+
+=========================================================
+
+# FILE: naabu.yml   -> tools/catalog/naabu.yml
+# TOOL: Naabu (port scanner)
+# STATUS: READY-VERIFY
+# COVERS: Naabu
+# NOTE: Connect scan (-s c) needs no raw sockets. Low rate on purpose; port scanning production hosts needs the owner's OK.
+name: naabu
+manifest_version: 1
+cadence: 7d
+image: "projectdiscovery/naabu:v2.6.1"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  ports:
+    applies_to: hosts
+    env: prod
+    foreach: true
+    steps:
+      - name: scan
+        args: [-host, "{{target}}", -json, -o, /out/naabu.json, -silent, -top-ports, "100", -rate, "100", -s, c]
+    outputs:
+      - {file: naabu.json, sink: defectdojo, dojo_scan_type: "Naabu Scan",
+         test_title: "{{target}}", empty_content: '[]'}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: nancy.yml   -> tools/catalog/nancy.yml
+# TOOL: Nancy (Go dependencies, Sonatype OSS Index)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: Nancy Scan
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: Official usage pipes `go list -json -deps` into nancy. Reading go.sum with -p is from memory: check it. OSV-Scanner is the easier alternative.
+name: nancy
+manifest_version: 1
+cadence: 7d
+image: "sonatypecommunity/nancy:v2.1"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [sleuth, -p, /src/go.sum, -o, json]
+    outputs:
+      - {file: nancy.json, sink: defectdojo, dojo_scan_type: "Nancy Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+
+=========================================================
+
+# FILE: nikto.yml   -> tools/catalog/nikto.yml
+# TOOL: Nikto (web server scanner)
+# STATUS: READY
+# COVERS: Nikto
+# NOTE: NOISY and intrusive (thousands of requests): preprod only (decision D2).
+# NOTE: The image ENTRYPOINT is nikto.pl, so args start with the flags.
+name: nikto
+manifest_version: 1
+cadence: 14d
+image: "ghcr.io/sullo/nikto:sha-464da66"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+profiles:
+  standard:
+    applies_to: preprod_url
+    env: preprod
+    steps:
+      - name: scan
+        args: [-h, "{{target}}", -Format, json, -output, /out/nikto.json, -nointeractive, -ask, "no"]
+    outputs:
+      - {file: nikto.json, sink: defectdojo, dojo_scan_type: "Nikto Scan",
+         test_title: "{{target}}", empty_content: '[]'}
+
+=========================================================
+
+# FILE: njsscan.yml   -> tools/catalog/njsscan.yml
+# TOOL: njsscan (Node.js)
+# STATUS: READY-VERIFY
+# COVERS: njsscan
+name: njsscan
+manifest_version: 1
+cadence: 7d
+image: "opensecurity/njsscan:1.0.1"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [--json, -o, /out/njsscan.json, /src]
+    outputs:
+      - {file: njsscan.json, sink: defectdojo, dojo_scan_type: "Njsscan Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: noir.yml   -> tools/catalog/noir.yml
+# TOOL: OWASP Noir (attack surface from source code)
+# STATUS: READY-VERIFY
+# COVERS: Noir
+# NOTE: Lists endpoints/parameters found in code: an INVENTORY, not vulnerabilities. Useful to feed DAST scope.
+name: noir
+manifest_version: 1
+cadence: 7d
+image: "ghcr.io/owasp-noir/noir:1.4.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [-b, /src, -f, json, -o, /out/noir.json, --no-log]
+    outputs:
+      - {file: noir.json, sink: defectdojo, dojo_scan_type: "Noir Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: noseyparker.yml   -> tools/catalog/noseyparker.yml
+# TOOL: Nosey Parker (Praetorian)
+# STATUS: READY-VERIFY
+# COVERS: Nosey Parker
+# NOTE: Two steps share the datastore through /out.
+name: noseyparker
+manifest_version: 1
+cadence: 7d
+image: "ghcr.io/praetorian-inc/noseyparker:v0.24.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [scan, --datastore, /out/np.datastore, /src]
+      - name: report
+        args: [report, --datastore, /out/np.datastore, --format, json,
+               --output, /out/noseyparker.json]
+    outputs:
+      - {file: noseyparker.json, sink: defectdojo, dojo_scan_type: "Nosey Parker Scan",
+         test_title: "repo", empty_content: '[]'}     # [VERIFY scan type]
+
+
+=========================================================
+
+# FILE: osv-scanner.yml   -> tools/catalog/osv-scanner.yml
+# TOOL: OSV-Scanner (Google)
+# STATUS: READY
+# COVERS: OSV Scanner
+# NOTE: Exit 1 = vulnerabilities found, 128 = no package files found (both fine).
+# NOTE: v1.x used `--format json --output file` without `scan source`: match the syntax to your tag.
+name: osv-scanner
+manifest_version: 1
+cadence: 7d
+image: "ghcr.io/google/osv-scanner:v2.7.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1, 128]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [scan, source, -r, /src, --format, json, --output, /out/osv.json]
+    outputs:
+      - {file: osv.json, sink: defectdojo, dojo_scan_type: "OSV Scan",
+         test_title: "repo", empty_content: '{"results": []}'}
+
+=========================================================
+
+# FILE: nettacker.yml   -> tools/catalog/nettacker.yml
+# TOOL: OWASP Nettacker
+# STATUS: READY-VERIFY
+# COVERS: OWASP Nettacker
+# NOTE: Modules and flags unverified: read `nettacker --help` first. Intrusive: preprod only.
+name: nettacker
+manifest_version: 1
+cadence: 14d
+image: "owasp/nettacker:0.4.1"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  standard:
+    applies_to: preprod_url
+    env: preprod
+    steps:
+      - name: scan
+        args: ["-i", "{{target}}", "-m", "port_scan,http_status_scan", "-o", "/out/nettacker.json", "--graph", "json_graph"]
+    outputs:
+      - {file: nettacker.json, sink: defectdojo, dojo_scan_type: "Nettacker Scan",
+         test_title: "{{target}}"}     # [VERIFY scan type]
+
+
+=========================================================
+
+# FILE: phpstan.yml   -> tools/catalog/phpstan.yml
+# TOOL: PHPStan (PHP static analysis)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: PHPStan
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: Mostly code quality, few security findings.
+name: phpstan
+manifest_version: 1
+cadence: 7d
+image: "phpstan/phpstan:0.12.89"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [analyse, /src, --error-format=json, --no-progress]
+    outputs:
+      - {file: phpstan.json, sink: defectdojo, dojo_scan_type: "PHPStan Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: pluto.yml   -> tools/catalog/pluto.yml
+# TOOL: Pluto (deprecated Kubernetes APIs)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: Pluto
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: Finds manifests using API versions removed in newer Kubernetes (a hygiene check, not CVEs).
+name: pluto
+manifest_version: 1
+cadence: 7d
+image: "us-docker.pkg.dev/fairwinds-ops/oss/pluto:v5.24.4"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 2, 3]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [detect-files, -d, /src, -o, json]
+    outputs:
+      - {file: pluto.json, sink: defectdojo, dojo_scan_type: "Pluto Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: polaris.yml   -> tools/catalog/polaris.yml
+# TOOL: Polaris (Kubernetes manifests in a repo)
+# STATUS: READY-VERIFY
+# COVERS: Polaris
+# NOTE: Flags from memory; the Dojo parser name needs checking.
+name: polaris
+manifest_version: 1
+cadence: 7d
+image: "quay.io/fairwinds/polaris:10.1.8"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [audit, --audit-path, /src, --format, json, --output-file, /out/polaris.json]
+    outputs:
+      - {file: polaris.json, sink: defectdojo, dojo_scan_type: "Polaris Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+
+=========================================================
+
+# FILE: regula.yml   -> tools/catalog/regula.yml
+# TOOL: Regula (IaC, OPA based)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: Regula
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: The upstream project is no longer actively developed. Prefer Checkov/KICS.
+name: regula
+manifest_version: 1
+cadence: 7d
+image: "fugue/regula:v3.2"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [run, /src, -f, json]
+    outputs:
+      - {file: regula.json, sink: defectdojo, dojo_scan_type: "Regula Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: ruff.yml   -> tools/catalog/ruff.yml
+# TOOL: Ruff (Python lint; security rules only)
+# STATUS: READY
+# COVERS: Ruff
+# NOTE: --select S keeps only the flake8-bandit security rules; without it Ruff reports style issues too.
+name: ruff
+manifest_version: 1
+cadence: 7d
+image: "ghcr.io/astral-sh/ruff:0.17.3"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [check, /src, --select, S, --output-format, json, --output-file, /out/ruff.json, --exit-zero]
+    outputs:
+      - {file: ruff.json, sink: defectdojo, dojo_scan_type: "Ruff Scan",
+         test_title: "repo", empty_content: '[]'}
+
+
+=========================================================
+
+# FILE: sbomqs.yml   -> tools/catalog/sbomqs.yml
+# TOOL: sbomqs (SBOM quality score)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: sbomqs
+# NOTE: Scores the QUALITY of an SBOM (a document hygiene metric), not vulnerabilities. Needs an SBOM from an earlier step; prints to stdout.
+name: sbomqs
+manifest_version: 1
+cadence: 7d
+image: "ghcr.io/interlynk-io/sbomqs:v2.1.3"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [score, /out/sbom.cdx.json, --json]
+    outputs:
+      - {file: sbomqs.json, sink: defectdojo, dojo_scan_type: "sbomqs",
+         test_title: "repo"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: secretlint.yml   -> tools/catalog/secretlint.yml
+# TOOL: Secretlint
+# STATUS: READY-VERIFY
+# COVERS: Secretlint
+# NOTE: Needs a .secretlintrc in the repository (rules preset): without one it refuses to run.
+name: secretlint
+manifest_version: 1
+cadence: 7d
+image: "secretlint/secretlint:v13.1.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: ["/src/**/*", --format, json, --output, /out/secretlint.json, --maskSecrets]
+    outputs:
+      - {file: secretlint.json, sink: defectdojo, dojo_scan_type: "Secretlint Scan",
+         test_title: "repo", empty_content: '[]'}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: semgrep.yml   -> tools/catalog/semgrep.yml
+# TOOL: Semgrep (OSS rules)
+# STATUS: READY
+# COVERS: Semgrep JSON Report; Semgrep Pro JSON Report (see note)
+# NOTE: The semgrep image has no ENTRYPOINT, so args start with `semgrep`.
+# NOTE: Pro rules (entry 110): add env SEMGREP_APP_TOKEN and replace the scan step with `semgrep ci --json --output ...`. Needs a paid account.
+# NOTE: p/default downloads the rule pack at run time: the VM needs outbound access to semgrep.dev.
+name: semgrep
+manifest_version: 1
+cadence: 7d
+image: "semgrep/semgrep:1.182.1"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "2", memory: 2g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [semgrep, scan, --config, "p/default", --json, --output, /out/semgrep.json, --metrics, "off",
+               --quiet, /src]
+    outputs:
+      - {file: semgrep.json, sink: defectdojo, dojo_scan_type: "Semgrep JSON Report",
+         test_title: "repo", empty_content: '{"results": []}'}
+
+=========================================================
+
+# FILE: shellcheck.yml   -> tools/catalog/shellcheck.yml
+# TOOL: ShellCheck (shell scripts)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: ShellCheck
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: Takes file paths (no glob): edit the path. Quality linter more than security scanner.
+name: shellcheck
+manifest_version: 1
+cadence: 7d
+image: "koalaman/shellcheck:v0.11.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [-f, json, /src/script.sh]
+    outputs:
+      - {file: shellcheck.json, sink: defectdojo, dojo_scan_type: "ShellCheck Scan",
+         test_title: "repo"}     # [VERIFY scan type]
+
+
+=========================================================
+
+# FILE: slither.yml   -> tools/catalog/slither.yml
+# TOOL: Slither (Solidity smart contracts)
+# STATUS: NEEDS-SETUP
+# COVERS: Slither
+# NOTE: Only for Solidity projects; needs the project's build deps (solc, hardhat/foundry) inside the image.
+name: slither
+manifest_version: 1
+cadence: 7d
+image: "ghcr.io/crytic/slither:0.11.6"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [/src, --json, /out/slither.json, --fail-none]
+    outputs:
+      - {file: slither.json, sink: defectdojo, dojo_scan_type: "Slither",
+         test_title: "repo"}     # [VERIFY scan type]
+
+=========================================================
+
+# FILE: snyk.yml   -> tools/catalog/snyk.yml
+# TOOL: Snyk CLI (open source + code)
+# STATUS: NEEDS-SETUP
+# COVERS: Snyk; Snyk Code
+# NOTE: Needs a Snyk account and token. The snyk/snyk image comes in ecosystem variants (:node, :python-3.12, :maven...): pick the tag matching the code, and use one manifest copy per ecosystem if you have several.
+# NOTE: Snyk Code needs the Code feature enabled on the account.
+# NOTE: Dojo also has a 'Snyk Issue API' import (pulls from Snyk's cloud) that needs no runner at all.
+name: snyk
+manifest_version: 1
+cadence: 7d
+image: "snyk/snyk:python-3.9-preview"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "2", memory: 2g, timeout: 30m}
+ok_exit_codes: [0, 1]
+env: [SNYK_TOKEN]
+profiles:
+  oss:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: test
+        args: [test, --json-file-output=/out/snyk-oss.json, /src]
+    outputs:
+      - {file: snyk-oss.json, sink: defectdojo, dojo_scan_type: "Snyk Scan",
+         test_title: "repo"}
+  code:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --depth, "1", --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: code-test
+        args: [code, test, --json-file-output=/out/snyk-code.json, /src]
+    outputs:
+      - {file: snyk-code.json, sink: defectdojo, dojo_scan_type: "Snyk Code Scan",
+         test_title: "repo"}
+
+
+=========================================================
+
+# FILE: ssh-audit.yml   -> tools/catalog/ssh-audit.yml
+# TOOL: ssh-audit (SSH server configuration)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: SSH Audit
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: Passive: reads the SSH handshake only, so it is safe on production hosts.
+name: ssh-audit
+manifest_version: 1
+cadence: 7d
+image: "positronsecurity/ssh-audit:v3.9.0"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0, 1, 2, 3]
+profiles:
+  scan:
+    applies_to: hosts
+    env: prod
+    foreach: true
+    steps:
+      - name: scan
+        args: [-j, "{{target}}"]
+    outputs:
+      - {file: ssh-audit.json, sink: defectdojo, dojo_scan_type: "SSH Audit Parser",
+         test_title: "{{target}}"}     # [VERIFY scan type]
+
+
+=========================================================
+
+# FILE: trufflehog.yml   -> tools/catalog/trufflehog.yml
+# TOOL: TruffleHog (secrets)
+# STATUS: NEEDS-STDOUT-CAPTURE
+# COVERS: Trufflehog
+# NOTE: Prints its JSON report to STDOUT only (to my knowledge). The runner keeps stdout in run.log and expects a file in /out, so a real run fails with 'expected output ... is missing'. Needs a runner feature (save a step's stdout to a file), or a wrapper image.
+# NOTE: Full clone (secrets live in history). Prints one JSON object per line to stdout only.
+name: trufflehog
+manifest_version: 1
+cadence: 7d
+image: "trufflesecurity/trufflehog:3.99.7"        # PIN = replace with a real tag >= 2 weeks old (the loader rejects PIN)
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+profiles:
+  repo:
+    applies_to: repo
+    env: prod
+    steps:
+      - name: clone
+        image: alpine/git
+        args: [clone, --branch, "{{asset.repo_ref}}",
+               "{{secret.repo_clone_url}}", /src]
+      - name: scan
+        args: [git, "file:///src", --json, --no-update]
+    outputs:
+      - {file: trufflehog.json, sink: defectdojo, dojo_scan_type: "Trufflehog Scan",
+         test_title: "repo"}

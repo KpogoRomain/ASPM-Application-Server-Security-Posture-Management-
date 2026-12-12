@@ -1,0 +1,44 @@
+# ASPM tool manifest - Nuclei (prod = passive, preprod = standard)
+name: nuclei
+manifest_version: 1
+cadence: 3d                    # default interval; config/aspm.yml cadence_defaults overrides it
+image: "projectdiscovery/nuclei:v3.11.1"
+runner: docker
+limits: {cpu: "1", memory: 1g, timeout: 30m}
+ok_exit_codes: [0]
+volumes:
+  - {name: nuclei-templates, mount: /root/nuclei-templates, persistent: true}
+prepare:
+  - args: [-update-templates]       # do NOT add -disable-update-check here: it blocks the download
+profiles:
+  passive:                      # PROD - best-effort low impact (see docs/design)
+    applies_to: prod_url
+    env: prod
+    steps:
+      - name: scan
+        args: [-u, "{{target}}", -tags, cve,
+               -etags, "dos,fuzz,intrusive,bruteforce,oast",
+               -severity, "low,medium,high,critical",
+               -ni, -rl, "5", -c, "5", -timeout, "10", -retries, "1",
+               -jsonl, -o, /out/nuclei.jsonl,
+               -silent, -disable-update-check]
+    outputs:
+      - {file: nuclei.jsonl, sink: defectdojo,
+         dojo_scan_type: "Nuclei Scan", test_title: "{{target}}",
+         empty_content: "[]"}
+  standard:                     # PREPROD
+    applies_to: preprod_url
+    env: preprod
+    steps:
+      - name: scan
+        args: [-u, "{{target}}",
+               -tags, "cve,exposure,misconfiguration,default-login,tech",
+               -etags, dos,
+               -severity, "info,low,medium,high,critical",
+               -rl, "50", -c, "25", -timeout, "10", -retries, "1",
+               -jsonl, -o, /out/nuclei.jsonl,
+               -silent, -disable-update-check]
+    outputs:
+      - {file: nuclei.jsonl, sink: defectdojo,
+         dojo_scan_type: "Nuclei Scan", test_title: "{{target}}",
+         empty_content: "[]"}

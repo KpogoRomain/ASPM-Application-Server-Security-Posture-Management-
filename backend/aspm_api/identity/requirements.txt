@@ -1,0 +1,11 @@
+# Libraries WP3 needs. INFORMATION FOR WP1: it owns backend/pyproject.toml; add these there.
+# (WP3 does not edit pyproject.toml.)  Install by hand meanwhile:  pip install -r backend/aspm_api/identity/requirements.txt
+sqlalchemy>=2.0
+alembic>=1.13
+argon2-cffi>=23.1        # Argon2id
+pyotp>=2.9               # RFC 6238 TOTP
+segno>=1.6               # QR code (SVG, no imaging library needed)
+cryptography>=42         # Fernet: TOTP secrets encrypted at rest
+psycopg[binary]>=3.1     # PostgreSQL driver (production); tests also run on SQLite without it
+# already required by WP1: fastapi, pydantic.
+# Test-only (WP3 tests): pytest, httpx, pyyaml, jsonschema  (the HTTP tests validate bodies against contracts/openapi.yaml)

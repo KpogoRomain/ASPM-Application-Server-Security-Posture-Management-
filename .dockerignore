@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+data
+backups
+greenbone
+secrets
+tools
+tools-catalog
+catalog
+config
+tests
+docs
+**/__pycache__
+*.egg-info

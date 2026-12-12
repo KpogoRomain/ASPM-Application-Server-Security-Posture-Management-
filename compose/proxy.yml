@@ -1,0 +1,78 @@
+# ASPM web console: HTTPS reverse proxy (Caddy). Serves the SPA (static files) and forwards /api/v1 to the API.
+# Start it with deploy/bin/aspm-web, never through .env's COMPOSE_FILE (setup.sh rewrites that line).
+#   compose mode : this file as is. The proxy and the API share the private `edge` network (defined in compose/api.yml).
+#   systemd mode : plus deploy/compose/proxy-hostnet.yml. The proxy then uses the host network and reaches the API,
+#                  which runs as a systemd unit, on 127.0.0.1.
+# Reference: docs/ops/web-console-install.md (TLS modes, hostname), docs/ops/env.md.
+x-aspm-logging: &aspm-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  proxy:
+    image: ${ASPM_PROXY_IMAGE:-caddy:2.9.1-alpine}
+    restart: unless-stopped
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      TZ: UTC
+      ASPM_WEB_HOSTNAME: ${ASPM_WEB_HOSTNAME:-aspm.internal}
+      ASPM_TLS_MODE: ${ASPM_TLS_MODE:-internal}            # internal | acme | custom
+      ASPM_ACME_EMAIL: ${ASPM_ACME_EMAIL:-}
+      ASPM_API_UPSTREAM: ${ASPM_API_UPSTREAM:-api:8000}
+      ASPM_PROXY_HEALTH_PORT: ${ASPM_PROXY_HEALTH_PORT:-8081}
+    ports:
+      - "${ASPM_PROXY_BIND:-0.0.0.0}:${ASPM_HTTP_PORT:-80}:80"
+      - "${ASPM_PROXY_BIND:-0.0.0.0}:${ASPM_HTTPS_PORT:-443}:443"
+    volumes:
+      - type: bind
+        source: ./deploy/proxy
+        target: /etc/caddy
+        read_only: true
+        bind: {create_host_path: false}
+      # the built SPA. aspm-web points this at frontend/dist, or at a placeholder page until the front end is installed
+      - type: bind
+        source: ${ASPM_SPA_DIR:-./deploy/proxy/placeholder}
+        target: /srv/spa
+        read_only: true
+        bind: {create_host_path: false}
+      # certificate and key for ASPM_TLS_MODE=custom (fullchain.pem and privkey.pem). Empty in the other modes.
+      - type: bind
+        source: ./deploy/web-secrets/tls
+        target: /certs
+        read_only: true
+        bind: {create_host_path: false}
+      # certificates, the ACME account and the local CA of `internal` mode: back this volume up (step C)
+      - proxy-data:/data
+      - proxy-config:/config
+    networks:
+      - edge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:${ASPM_PROXY_HEALTH_PORT:-8081}/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    mem_limit: ${ASPM_PROXY_MEM:-128m}
+    memswap_limit: ${ASPM_PROXY_MEM:-128m}
+    cpus: 0.5
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE      # ports 80 and 443
+      - DAC_READ_SEARCH       # read a private key that is mode 600 and owned by the host user (custom mode only)
+    security_opt:
+      - no-new-privileges:true
+    logging: *aspm-logging
+
+volumes:
+  proxy-data: {}
+  proxy-config: {}

@@ -1,0 +1,270 @@
+=====================================================================
+ASPM - APPLICATION SECURITY POSTURE MANAGEMENT
+HANDOFF FILE 0 OF 6: OVERVIEW, ARCHITECTURE, DECISION LOG
+=====================================================================
+Status of project : ALL PHASES 0-8 BUILT (GVM, Wazuh, Dependency-Track, scheduler verified on the VM; report merged). SEE FILE 5 FIRST.
+Design date       : 2026-10-25
+Audience          : any AI tool or engineer continuing this project
+
+HOW TO USE THIS FILE SET
+------------------------
+Six files. READ FILE 5 FIRST (current state), then in this order:
+  0. ASPM_00_OVERVIEW_AND_DECISIONS.txt      (this file)
+  1. ASPM_01_ASSETS_AND_DOJO_CONVENTIONS.txt
+  2. ASPM_02_TOOL_MANIFESTS_AND_PIPELINE.txt
+  3. ASPM_03_ENRICHMENT_RUNTIME_CLI_REPORTING.txt
+  4. ASPM_04_OPEN_ITEMS_AND_IMPLEMENTATION_CHECKLIST.txt
+  5. ASPM_05_CURRENT_STATE_AND_NEXT_STEPS.txt   (READ FIRST: built, verified, next)
+
+To resume: the owner will state which implementation phase we are at
+(see file 4, section 3). Treat every decision in this set as FINAL
+unless the owner says otherwise. Items marked [VERIFY] are things that
+could not be confirmed during design and MUST be checked against the
+real software version at implementation time. Items marked [OPEN]
+are undecided and need an answer from the owner.
+
+---------------------------------------------------------------------
+1. PROJECT SUMMARY
+---------------------------------------------------------------------
+A company has a dev team and a support team. The dev team builds apps
+(GitHub, free organization). The support team administers the apps once
+deployed (monitoring, functional checks, operational issues) and alerts
+developers when bugs are found.
+
+ASPM is a security platform for the SUPPORT environment. It
+automatically scans deployed applications and their servers on a
+schedule, enriches findings with real-world exploit data, centralizes
+them in DefectDojo for triage/tracking/notification, tracks software
+components in Dependency-Track, and produces a quarterly executive PDF
+report.
+
+SCOPE DECISION: the "dev environment" (GitHub Actions SAST/secret/SCA
+pipeline with Semgrep, Trivy, ZAP-after-staging) is OUT OF SCOPE.
+Reason: GitHub Free restricts code scanning (Security tab) and
+enforced branch protection to public repositories. It may be revisited
+later (see file 4, improvement points).
+
+---------------------------------------------------------------------
+2. COMPONENTS AND HOSTING
+---------------------------------------------------------------------
+Infrastructure model: company uses IaaS, so everything is technically
+"outside" a private network.
+
+VM-1 "main VM" (Docker / Docker Compose), hosts:
+  - DefectDojo Community Edition (always up)
+  - Dependency-Track (always up)
+  - Orchestrator (custom, Python; always up, runs the scheduler daemon)
+  - Scan tools as on-demand containers: Trivy, Nuclei, ZAP, WPScan
+  - GVM / Greenbone community stack (ON DEMAND, started per scan)
+VM-2 "Wazuh VM": Wazuh (manager, indexer, dashboard) with agents on
+  monitored servers/containers.
+
+Reachability: the Wazuh indexer is reachable from VM-1 (firewall it to
+VM-1's IP only; use a read-only indexer user).
+
+VM-1 SIZING (update: Docker reports 7.7 GiB, owner said 6 GB free and WILL
+  UPGRADE; Dojo itself uses only ~1.2 GB. Original note: 8 GB RAM / 4 vCPU - from
+"8 and 4", [VERIFY] with owner):
+  Recommended: 16 GB RAM, 4 vCPU minimum (8 vCPU comfortable),
+  4 GB swap, 100 GB+ data disk. Rough budget: OS+Docker 1 GB;
+  DefectDojo ~3 GB; Dependency-Track ~4-5 GB; orchestrator 0.3 GB;
+  ZAP ~4 GB; Trivy ~3 GB; Nuclei ~1 GB; WPScan ~1 GB; GVM 4-6 GB.
+  With only 8 GB: set global concurrency to 1 and expect instability
+  because Dojo + DT alone consume about 8-9 GB. Owner said RAM will be
+  added if needed. [OPEN] confirm final VM size.
+
+---------------------------------------------------------------------
+3. ARCHITECTURE
+---------------------------------------------------------------------
+
+ DefectDojo (source of truth for assets AND findings)
+   |  API: products, tags, criticality
+   v
+ ORCHESTRATOR --> scheduler --> Docker scan jobs --> raw JSON/XML
+   |                                                      |
+   |                           import to DefectDojo (native parser,
+   |                           reimport into per-tool engagement)
+   |                                                      |
+   |             enrichment (EPSS + CISA KEV + priority) PATCHes
+   |             findings through the Dojo API (daily + after import)
+   v
+ Quarterly executive PDF (Dojo API + Dependency-Track + Wazuh data),
+ emailed to the Executive Director and the General Director
+
+ Trivy (repo + container image SBOMs, weekly) --> Dependency-Track
+   --> integrated into DefectDojo + DT email alerts
+ Wazuh (own VM): VULNERABILITY findings --> DefectDojo (daily pull);
+   FIM / SCA / SIEM / XDR stay in Wazuh, alerts by Wazuh email.
+
+Pipeline for every scan: scan --> import (Dojo) --> enrich (EPSS/KEV)
+
+---------------------------------------------------------------------
+4. TOOLS AND ROLES
+---------------------------------------------------------------------
+Nuclei   : CVE detection on prod (PASSIVE profile) and preprod (standard)
+Trivy    : container image + GitHub repo vulnerability/secret scan; also
+           generates SBOMs (CycloneDX) for Dependency-Track
+ZAP      : DAST full scan on PREPROD only; uses the CLIENT SPIDER
+           (not the AJAX spider)
+WPScan   : WordPress sites, on preprod
+GVM      : external-view network vulnerability scan of servers
+Wazuh    : internal host/container vulnerability detection via agents,
+           plus FIM, SCA, SIEM/XDR (non-vuln features stay in Wazuh)
+DefectDojo: triage, tracking, SLAs, notifications, dedup
+Dependency-Track: continuous component/CVE monitoring from SBOMs
+Orchestrator: custom Python app (scheduler, runners, enrichment, CLI,
+           executive reports)
+
+---------------------------------------------------------------------
+5. DECISION LOG (all FINAL unless marked)
+---------------------------------------------------------------------
+D1  Dev environment (GitHub workflows) dropped; support env only.
+D2  No active/intrusive scanning of PRODUCTION apps. All deep scans
+    (ZAP, WPScan, standard Nuclei) run against PREPROD, on the
+    assumption that preprod mirrors prod. Exception: PASSIVE,
+    low-impact Nuclei (CVE templates only, no intrusive/fuzz/dos/
+    bruteforce/oast tags, low rate limit) on prod as a parity check.
+    ACCEPTED RISK: preprod/prod parity must be maintained by the
+    company; findings are only as accurate as that parity.
+D3  Findings scanned on preprod are recorded against the PROD asset
+    (Dojo Product); environment is shown in the engagement name.
+D4  Wazuh FIM and SCA findings are NOT imported to Dojo. Wazuh alerts
+    support by its own email configuration on misconfiguration or
+    altered critical file. Only Wazuh vulnerability findings go to Dojo.
+D5  Dependency-Track is integrated with DefectDojo and notifies the
+    right people itself. Source of truth for component vulnerabilities:
+    Trivy does the first scan of an asset and generates the SBOM; after
+    that Dependency-Track handles component tracking.
+D6  Assets are created by humans in the DefectDojo UI. The orchestrator
+    reads them via the Dojo API and writes a JSON file used by the
+    scheduler. Which scans apply is controlled by TAGS (not free text).
+D7  All tools run from pinned Docker images. Output formats are native
+    JSON/XML (not SARIF) with the matching Dojo parser.
+D8  Dojo config: deduplication on, SLAs by severity, ONE ENGAGEMENT PER
+    SCAN TYPE (per environment: <tool>-<env>), no Jira/ticketing.
+    Notifications by Dojo. Dev access: lead dev is notified of new
+    findings and shares with other devs; devs have Dojo access.
+    Lead dev gets a GLOBAL ROLE (Reader/Writer), not superuser
+    (recommended to avoid unneeded admin rights).
+D9  Dojo Community does not calculate EPSS but accepts it. Enrichment
+    is done by the orchestrator via API PATCH of epss_score,
+    epss_percentile, known_exploited, kev_date, ransomware_used.
+    [VERIFY] by smoke test (file 4, phase 0).
+D10 Enrichment data: EPSS (FIRST) and CISA KEV JSON, cached locally,
+    refreshed DAILY, and ALL open findings are re-enriched daily.
+D11 Priority formula, bands, guard rule: see file 3 section 1.
+    P1/P2 do NOT trigger an extra Dojo notification (decided).
+D12 Raw scan outputs kept 14 days (range allowed 7-14); results kept
+    in Dojo permanently. Caches persist.
+D13 Dojo DB backup: deliberately skipped for now (see improvement points).
+D14 Concurrency: 2 global jobs, max 1 ZAP, max 1 GVM, ZAP and GVM
+    never run together. ZAP and Trivy are on-demand. Dojo and
+    Dependency-Track stay up.
+D15 GVM runs ON DEMAND on the main VM (compose up, scan, compose down),
+    persistent feed volumes. Limitation accepted: source IP is the
+    main VM itself, not a separate outside host.
+D16 ZAP: start UNAUTHENTICATED; add per-app authenticated profiles
+    (Automation Framework) later. Use the Client Spider (--client-spider).
+D17 WPScan: free tier; 6-7 WordPress sites. See [OPEN] O3 in file 4
+    (an API token is needed for vulnerability data).
+D18 Wazuh -> Dojo: pull from the Wazuh INDEXER (index
+    wazuh-states-vulnerabilities-*, Wazuh 4.8+), normalize into Dojo
+    "Generic Findings Import" JSON.
+D19 Repo access: GitHub FINE-GRAINED PERSONAL ACCESS TOKEN, read-only
+    Contents on selected repos (GitHub has no "deploy tokens").
+D20 WordPress assets have URLs only (no repo); Trivy is skipped for them.
+D21 Servers are their OWN Dojo products under product type
+    "Infrastructure"; apps link to servers by name.
+D22 Trivy image env tag = prod (same image runs preprod and prod).
+D23 Dependency-Track project naming (REFINED during build): project NAME =
+    "<asset>/<image repository>" (or "<asset>/repo"), project VERSION = image
+    tag (or repo_ref), so a new tag is a new version of the same project.
+D24 Trivy repo scan = vuln + secret only (no misconfig/license) for now.
+D25 SBOMs regenerated WEEKLY for repos AND container images.
+D26 Nuclei prod strictness: start with tag filtering; review which
+    templates fire; later consider a curated template-ID allowlist.
+D27 Tech: Python 3.12, Typer CLI, SQLite state, Pydantic, Docker SDK,
+    Jinja2 + matplotlib + WeasyPrint for PDFs. Docker socket accessed
+    DIRECTLY (socket proxy documented as improvement).
+D28 Timezone: Africa/Lome. Orchestrator alerts go to the same support
+    mailing list.
+D29 Executive report: QUARTERLY (plus on-demand), BOTH English and
+    French, emailed directly as PDF to the Executive Director and the
+    General Director, with company colors/palette (palette values to be
+    supplied by owner). Daily metric snapshots are NOT in v1
+    (improvement point).
+D30 SLAs by priority (report-computed): P1 7d, P2 30d, P3 90d,
+    P4 180d, P5 none. Report status rule: see file 3 section 6.
+
+---------------------------------------------------------------------
+6. FINAL CADENCES
+---------------------------------------------------------------------
+Nuclei prod (passive)      every 3 days
+Nuclei preprod (standard)  every 3 days
+ZAP preprod (full)         every 14 days   (window 01:00-05:00)
+WPScan preprod             every 7 days
+Trivy images + repos       every 7 days    (also SBOM -> Dep-Track)
+GVM hosts                  every 14 days   (window 00:00-06:00)
+Wazuh vuln pull to Dojo    daily
+Enrichment of open findings daily at 06:00
+Asset sync from Dojo       every 30 minutes
+Executive report           quarterly (+ on demand)
+Per-asset override allowed via cadence_override in asset YAML.
+
+---------------------------------------------------------------------
+7. GLOSSARY
+---------------------------------------------------------------------
+SAST/DAST/SCA : static / dynamic / software composition analysis
+SBOM          : software bill of materials (CycloneDX JSON here)
+EPSS          : probability (0-1) a CVE is exploited in next 30 days;
+                percentile = rank among all CVEs
+KEV           : CISA Known Exploited Vulnerabilities catalog
+FIM / SCA(W)  : Wazuh file integrity monitoring / security config
+                assessment (not the same SCA as software composition)
+MTTR          : mean time to remediate
+Product/Engagement/Test : DefectDojo hierarchy
+GMP           : Greenbone Management Protocol (GVM API)
+---------------------------------------------------------------------
+7. DECISIONS MADE DURING IMPLEMENTATION (D31+)
+---------------------------------------------------------------------
+D31 Docker is driven through the docker CLI (subprocess), NOT the Docker SDK
+    (D27 said SDK): the argv printed by --dry-run is exactly what runs.
+D32 Per-job output folder: data/runs/<date>/<asset>/<tool>/<profile>/<target-slug>/
+    (target slug added so several images of one asset do not collide).
+D33 Manifest output field empty_content: when a tool leaves no/empty file
+    (clean scan), write this placeholder ("[]" for nuclei.jsonl) and still
+    import it so Dojo closes old findings (Dojo rejects empty uploads).
+D34 Priority is stored as finding tag prio:p1..p5 (non-prio tags preserved);
+    numeric score kept in SQLite enrich_state. Findings without CVE get only
+    the tag (EPSS applies to CVEs only).
+D35 Enrichment runs after every import (that test only) and as a daily full
+    pass; PATCHes only changed fields (idempotent). A CVE unknown to EPSS
+    uses percentile 0 and no epss fields; KEV still applies.
+D36 Dependency-Track upload: POST /api/v1/bom multipart with autoCreate;
+    failure marks the run failed (retry safe); skipped with a note when
+    DT_TOKEN is unset.
+D37 Dependency-Track is published on host ports 8081 (API) / 8082 (UI),
+    configurable in .env, bound to 127.0.0.1 by default; Dojo owns 8080.
+D38 Concurrency gate is DB-based (works across processes), atomic claim in
+    one immediate SQLite transaction, stale 'running' rows (>12 h) recovered.
+D39 Secrets are never pasted in chat; tokens via env vars (read -rs).
+D40 The scheduler runs on the VM host as a systemd service (not in a container):
+    avoids the Docker-in-Docker host-path pitfall. Threads, one SQLite connection per
+    thread; state lives only in state.db so restarts are safe.
+D41 Failure handling in the scheduler is stateless: retry after 10 min, 30 min, then
+    hourly (derived from the runs table); alert after 3 consecutive failures. This
+    replaces the in-process retry sleeps for scheduled jobs (CLI --retries still exists).
+D42 'Stagger' = most-overdue-first ordering + concurrency gate (no random offsets).
+D43 Alerts are deduplicated per key for 24 h and always appended to data/alerts.log.
+D45 Executive report (phase 8): its decisions are R1-R14 in file 5 section 17 (they were originally numbered D31-D44
+    by a parallel session, which clashed with this list). Nothing is emailed automatically until report.schedule: true.
+D46 One SMTP entry point, notify.smtp_send(): port 465 = implicit TLS, 587 = STARTTLS, IPv4 first, all connection errors
+    reported; used by alert emails and by the report email.
+D44 Dependency-Track is pinned to the 4.14 line (apiserver + frontend 4.14.4; fallback 4.14.3).
+    DT 5.0 (stable since 2026) is a new major version (PostgreSQL only, no in-place upgrade,
+    separate images) NOT verified against our code (POST /api/v1/bom, /api/v1/project,
+    Dojo integration): evaluate later. Docker Hub: API server minimum 4.5 GB RAM, recommended 16 GB.
+
+=====================================================================
+END OF FILE 0
+=====================================================================

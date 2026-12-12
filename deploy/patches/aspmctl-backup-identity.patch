@@ -1,0 +1,40 @@
+--- a/aspmctl
++++ b/aspmctl
+@@ -18,7 +18,7 @@
+ ./aspmctl status          containers + aspm doctor
+ ./aspmctl logs [service]  follow logs (default: orchestrator)
+ ./aspmctl update          git pull, re-apply pinned versions, pull images, restart (safe to repeat)
+-./aspmctl backup          dump DefectDojo and Dependency-Track databases + orchestrator state to ./backups
++./aspmctl backup          dump DefectDojo, Dependency-Track and (web console) identity databases + orchestrator state to ./backups
+ ./aspmctl shell           shell inside the orchestrator container
+ ./aspmctl catalog         list every tool you can enable (shipped + catalogue);  catalog info <tool> | catalog enable <tool>... | catalog update | catalog lint
+ ./aspmctl pin <tool> <v>  set the image version of an enabled catalogue tool (replaces :PIN);  pin --list shows tools still unpinned
+@@ -77,7 +77,27 @@
+       echo "Dependency-Track database -> backups/dependency-track-$ts.sql.gz"
+     fi
+     dd=$(grep '^ASPM_DATA_DIR=' .env | cut -d"'" -f2)
+-    [ -f "$dd/state.db" ] && { cp "$dd/state.db" "backups/state-$ts.db"; echo "orchestrator state -> backups/state-$ts.db"; }
++    # state.db is a SQLite database in WAL mode: a plain `cp` can miss recent writes (they may still be in state.db-wal). Use SQLite's online backup.
++    if [ -f "$dd/state.db" ]; then
++      if command -v python3 >/dev/null 2>&1 && python3 - "$dd/state.db" "backups/state-$ts.db" <<'PY'
++import sqlite3, sys
++src = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True, timeout=30)
++dst = sqlite3.connect(sys.argv[2])
++with dst:
++    src.backup(dst)
++dst.close(); src.close()
++PY
++      then
++        chmod 600 "backups/state-$ts.db"; echo "orchestrator state -> backups/state-$ts.db (consistent SQLite backup)"
++      else
++        rm -f "backups/state-$ts.db"
++        echo "WARNING: could not make a consistent SQLite backup of state.db (python3 missing or the copy failed): stop the orchestrator and copy $dd/state.db together with state.db-wal and state.db-shm by hand" >&2
++      fi
++    fi
++    # web console identity database (users, roles, MFA, audit log): only when the web console is installed
++    if [ -x deploy/bin/aspm-web ] && [ -f deploy/web-secrets/identity-db.env ]; then
++      deploy/bin/aspm-web backup || echo "WARNING: the identity database backup FAILED (see above); the other backups were written" >&2
++    fi
+     echo "Keep copies OFF this machine. Restore steps: docs/OPERATIONS.md" ;;
+   gvm-stop) ( cd greenbone && docker compose -f docker-compose.yml -f docker-compose.override.yml down ) ;;   # no -v
+   *)

@@ -1,0 +1,28 @@
+# ASPM tool manifest - ZAP full scan, PREPROD ONLY, unauthenticated, Client Spider
+name: zap
+manifest_version: 1
+cadence: 14d                    # default interval; config/aspm.yml cadence_defaults overrides it
+image: "ghcr.io/zaproxy/zaproxy:2.17.0"   # must support --client-spider
+runner: docker
+limits: {cpu: "2", memory: 4g, timeout: 4h}
+ok_exit_codes: [0, 1, 2]               # 1=failures, 2=warnings
+window: "01:00-05:00"                  # scheduler timezone
+env: [ZAP_AUTH_USER, ZAP_AUTH_PASS]    # reserved for future auth profiles
+profiles:
+  full:
+    applies_to: preprod_url
+    env: preprod
+    steps:
+      - name: full-scan
+        args: [zap-full-scan.py, -t, "{{target}}",
+               -x, zap.xml, -J, zap.json,
+               --client-spider, -a,
+               -m, "{{opts.zap.spider_minutes|10}}",     # per-asset: zap: {spider_minutes: 3}
+               -T, "{{opts.zap.scan_minutes|180}}",      # per-asset: zap: {scan_minutes: 15}
+               -I,
+               # zap.exclude (list of URL regexes) + zap.extra (raw ZAP options); dropped if both empty
+               -z, "{{opts.zap.exclude_config|}} {{opts.zap.extra|}}"]
+        workdir_mount: /zap/wrk            # /out mounted here, writable by zap user
+    outputs:
+      - {file: zap.xml, sink: defectdojo,
+         dojo_scan_type: "ZAP Scan", test_title: "{{target}}"}

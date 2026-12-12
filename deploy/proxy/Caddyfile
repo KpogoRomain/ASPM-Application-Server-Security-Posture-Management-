@@ -1,0 +1,99 @@
+# ASPM web console reverse proxy. Parsed by Caddy 2.x. Settings come from environment variables set by compose/proxy.yml:
+#   ASPM_WEB_HOSTNAME  (aspm.internal)   ASPM_TLS_MODE (internal | acme | custom)   ASPM_ACME_EMAIL
+#   ASPM_API_UPSTREAM  (api:8000)        ASPM_PROXY_HEALTH_PORT (8081)
+# Validate before use:  deploy/bin/aspm-web proxy-validate
+
+{
+	admin off
+	skip_install_trust
+	servers {
+		protocols h1 h2
+	}
+}
+
+# Liveness probe for Docker and for `aspm-web health`. Loopback only, plain HTTP, no other route.
+http://127.0.0.1:{$ASPM_PROXY_HEALTH_PORT:8081} {
+	bind 127.0.0.1
+	handle /healthz {
+		respond "ok" 200
+	}
+	handle {
+		respond 404
+	}
+}
+
+{$ASPM_WEB_HOSTNAME:aspm.internal} {
+	# tls-internal.caddyfile (self-signed local CA) | tls-acme.caddyfile (Let's Encrypt) | tls-custom.caddyfile (your own files)
+	import tls-{$ASPM_TLS_MODE:internal}.caddyfile
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=15552000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		# [VERIFY] with WP2 against the built SPA. To relax it, edit this line (not an environment variable).
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	}
+
+	request_body {
+		max_size 10MB
+	}
+
+	# Access log to stdout (rotated by Docker). Cookies and authorization headers never reach it.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				request>headers>X-Csrf-Token delete
+				resp_headers>Set-Cookie delete
+			}
+		}
+	}
+
+	# API. No compression here (it would buffer server-sent events) and flush_interval -1 so that every SSE chunk,
+	# including the 15 s heartbeat, is sent at once. X-Accel-Buffering: no is also set by the API itself.
+	# X-Forwarded-For is OVERWRITTEN with the real peer: whatever the client sent is discarded, because the API
+	# trusts this header from the proxy only (ASPM_TRUSTED_PROXIES) and uses it for lockouts and the audit log.
+	handle /api/v1/* {
+		reverse_proxy {$ASPM_API_UPSTREAM:api:8000} {
+			flush_interval -1
+			header_up X-Forwarded-For {remote_host}
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 120s
+				# no read_timeout: an event stream may stay open for the API's own limit (ASPM_API_SSE_MAX_SECONDS, 900 s default)
+			}
+		}
+	}
+	handle /api/* {
+		respond 404
+	}
+
+	# The development mock service worker must never be served, even if a build still ships it (belt and braces: the SPA
+	# build removes it). Without this rule the SPA fallback below would answer 200 for it.
+	handle /mockServiceWorker.js {
+		respond 404
+	}
+
+	# SPA: the built files live in /static/ (the app is built with assetsDir "static") and are cached for a year. /assets and
+	# /assets/<name> are PAGES of the app, so they are not special here: they fall through to the SPA fallback below.
+	# Everything else revalidates; unknown paths fall back to index.html.
+	handle /static/* {
+		root * /srv/spa
+		header Cache-Control "public, max-age=31536000, immutable"
+		encode zstd gzip
+		file_server
+	}
+	handle {
+		root * /srv/spa
+		header Cache-Control "no-cache"
+		encode zstd gzip
+		try_files {path} /index.html
+		file_server
+	}
+}

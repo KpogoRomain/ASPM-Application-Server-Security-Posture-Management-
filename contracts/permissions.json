@@ -1,0 +1,151 @@
+{
+  "version": "1.2.6",
+  "permissions": [
+    {
+      "id": "dashboard.read",
+      "status": "active"
+    },
+    {
+      "id": "assets.read",
+      "status": "active"
+    },
+    {
+      "id": "assets.manage",
+      "status": "active",
+      "note": "asset add/edit/pause/resume and scan tags, via the separate Dojo write credential"
+    },
+    {
+      "id": "findings.read",
+      "status": "active"
+    },
+    {
+      "id": "findings.triage",
+      "status": "reserved",
+      "note": "no write path exists; endpoints return FEATURE_DISABLED"
+    },
+    {
+      "id": "dependencies.read",
+      "status": "active"
+    },
+    {
+      "id": "dependencies.manage",
+      "status": "active"
+    },
+    {
+      "id": "scans.read",
+      "status": "active"
+    },
+    {
+      "id": "scans.launch",
+      "status": "active"
+    },
+    {
+      "id": "scans.cancel",
+      "status": "reserved",
+      "note": "no cancel mechanism exists; endpoint returns FEATURE_DISABLED"
+    },
+    {
+      "id": "schedules.read",
+      "status": "active"
+    },
+    {
+      "id": "schedules.manage",
+      "status": "active",
+      "note": "cadence override, scan tags and pause are asset edits"
+    },
+    {
+      "id": "monitoring.read",
+      "status": "active"
+    },
+    {
+      "id": "reports.read",
+      "status": "active"
+    },
+    {
+      "id": "reports.generate",
+      "status": "active"
+    },
+    {
+      "id": "reports.download",
+      "status": "active"
+    },
+    {
+      "id": "reports.send",
+      "status": "reserved",
+      "note": "added in v1.0 baseline; not exposed in v1"
+    },
+    {
+      "id": "commands.read",
+      "status": "active"
+    },
+    {
+      "id": "commands.execute",
+      "status": "active"
+    },
+    {
+      "id": "users.read",
+      "status": "active"
+    },
+    {
+      "id": "users.manage",
+      "status": "active"
+    },
+    {
+      "id": "roles.read",
+      "status": "active"
+    },
+    {
+      "id": "roles.manage",
+      "status": "active"
+    },
+    {
+      "id": "audit.read",
+      "status": "active"
+    },
+    {
+      "id": "integrations.read",
+      "status": "active"
+    },
+    {
+      "id": "integrations.manage",
+      "status": "active"
+    },
+    {
+      "id": "settings.read",
+      "status": "active"
+    },
+    {
+      "id": "settings.manage",
+      "status": "active"
+    }
+  ],
+  "default_roles": {
+    "viewer": [
+      "dashboard.read",
+      "assets.read",
+      "findings.read",
+      "dependencies.read",
+      "scans.read",
+      "schedules.read",
+      "monitoring.read",
+      "reports.read"
+    ],
+    "operator": [
+      "@viewer",
+      "scans.launch",
+      "reports.generate",
+      "reports.download",
+      "commands.read"
+    ],
+    "analyst": [
+      "@viewer",
+      "scans.launch",
+      "reports.generate",
+      "reports.download",
+      "commands.read"
+    ],
+    "administrator": [
+      "*active"
+    ]
+  }
+}

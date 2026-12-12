@@ -1,0 +1,6 @@
+# WeasyPrint renders the PDF reports. It was NOT installed in the environment the lock file was generated from, so it is pinned here.
+# [UNVERIFIED] 69.0 is the newest release this file's author could confirm exists; it has not been built or run yet. The build runs
+# `pip check`, and `deploy/bin/aspm-web build` renders a real PDF in the finished image (verify-pdf). If either fails, change
+# the pin, rebuild, and keep the version that passes. Then run `deploy/bin/aspm-web verify-pdf --freeze` and paste the transitive
+# packages it prints (pydyf, tinycss2, cssselect2, pyphen, ...) below, so that they are pinned too.
+weasyprint==69.0

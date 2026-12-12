@@ -1,0 +1,14 @@
+--- a/setup.sh	2026-12-07 20:53:47.213420257 +0000
++++ b/setup.sh	2026-12-07 20:53:47.214902332 +0000
+@@ -503,6 +503,11 @@
+ [ "$DOJO_MODE" = bundled ] && COMPOSE_FILE+=":compose/defectdojo.yml"
+ [ "$DT_MODE" = bundled ] && COMPOSE_FILE+=":compose/dependency-track.yml"
+ in_list gvm "$ASPM_TOOLS" && COMPOSE_FILE+=":compose/gvm.yml"
++# Web console in Compose mode (optional, written by deploy/bin/aspm-web init). Keeps the files in the list across re-runs.
++# systemd mode is not listed here on purpose: there the API is a host service and deploy/bin/aspm-web manages the containers.
++if [ -f deploy/web-secrets/web.env ] && grep -qx 'ASPM_WEB_MODE=compose' deploy/web-secrets/web.env; then
++  COMPOSE_FILE+=":compose/postgres.yml:compose/api.yml:compose/proxy.yml"
++fi
+ COMPOSE_PROJECT_NAME=aspm
+ DD_SITE_URL="http://$BROWSER_HOST:$DD_PORT"
+ ENV_KEYS=(COMPOSE_PROJECT_NAME COMPOSE_FILE ASPM_HOME ASPM_DATA_DIR TZ ASPM_TOOLS DOJO_MODE DT_MODE

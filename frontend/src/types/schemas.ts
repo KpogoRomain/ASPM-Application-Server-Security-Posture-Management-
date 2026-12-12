@@ -1,0 +1,45 @@
+// Short names for the generated schemas. Aliases only: never declare shapes here.
+import type { components } from "./api";
+
+type S = components["schemas"];
+
+export type Asset = S["Asset"];
+export type DashboardSummary = S["DashboardSummary"];
+export type Finding = S["Finding"];
+export type IntegrationHealth = S["IntegrationHealth"];
+export type ListMeta = S["ListMeta"];
+export type LoginState = S["LoginState"];
+export type Me = S["Me"];
+export type MfaEnrollStart = S["MfaEnrollStart"];
+export type RecoveryCodes = S["RecoveryCodes"];
+export type JobEvent = S["JobEvent"];
+export type Scan = S["Scan"];
+export type ScanLogChunk = S["ScanLogChunk"];
+export type ScanRequest = S["ScanRequest"];
+export type ScanTool = S["ScanTool"];
+export type SourceStatus = S["SourceStatus"];
+export type SystemInfo = S["SystemInfo"];
+export type AssetCreate = S["AssetCreate"];
+export type AssetScanTags = S["AssetScanTags"];
+export type AssetUpdate = S["AssetUpdate"];
+export type AuditEvent = S["AuditEvent"];
+export type CommandDefinition = S["CommandDefinition"];
+export type CommandRun = S["CommandRun"];
+export type DependencyComponent = S["DependencyComponent"];
+export type DependencyProject = S["DependencyProject"];
+export type DependencyVulnerability = S["DependencyVulnerability"];
+export type MonitoringAgent = S["MonitoringAgent"];
+export type MonitoringSummary = S["MonitoringSummary"];
+export type MonitoringVulnerability = S["MonitoringVulnerability"];
+export type Permission = S["Permission"];
+export type ReportFile = S["ReportFile"];
+export type ReportGenerateRequest = S["ReportGenerateRequest"];
+export type Role = S["Role"];
+export type RoleWrite = S["RoleWrite"];
+export type ScheduleEntry = S["ScheduleEntry"];
+export type UserSession = S["Session"];
+export type Settings = S["Settings"];
+export type SettingsUpdate = S["SettingsUpdate"];
+export type User = S["User"];
+export type UserCreate = S["UserCreate"];
+export type UserUpdate = S["UserUpdate"];

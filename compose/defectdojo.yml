@@ -1,0 +1,129 @@
+# Bundled DefectDojo Community (images from the official release, same layout as DefectDojo's own
+# docker-compose.yml). Included when DOJO_MODE=bundled. Reachable by other containers as http://defectdojo:8080
+x-dojo-env: &dojo-env
+  DD_DATABASE_URL: postgresql://defectdojo:${DD_DATABASE_PASSWORD:?run ./setup.sh first}@postgres:5432/defectdojo
+  DD_CELERY_BROKER_URL: redis://valkey:6379/0
+  DD_CACHE_URL: redis://valkey:6379/1
+  DD_SECRET_KEY: ${DD_SECRET_KEY:?run ./setup.sh first}
+  DD_CREDENTIAL_AES_256_KEY: ${DD_CREDENTIAL_AES_256_KEY:?run ./setup.sh first}
+  DD_DATABASE_READINESS_TIMEOUT: "60"
+x-dojo-image: &dojo-image ${DD_IMAGE_REGISTRY:-docker.io}/defectdojo/defectdojo-django:${DD_VERSION:?run ./setup.sh first}
+
+services:
+  nginx:
+    image: ${DD_IMAGE_REGISTRY:-docker.io}/defectdojo/defectdojo-nginx:${DD_VERSION:?run ./setup.sh first}
+    restart: unless-stopped
+    depends_on:
+      uwsgi:
+        condition: service_started
+    environment:
+      NGINX_METRICS_ENABLED: "false"
+      DD_UWSGI_HOST: uwsgi
+      DD_UWSGI_PORT: "3031"
+    volumes:
+      - defectdojo_media:/usr/share/nginx/html/media
+    ports:
+      - "${DD_BIND:-127.0.0.1}:${DD_PORT:-8080}:8080"
+    networks:
+      default:
+        aliases: [defectdojo]
+
+  uwsgi:
+    image: *dojo-image
+    restart: unless-stopped
+    depends_on:
+      initializer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_started
+      valkey:
+        condition: service_started
+    entrypoint: ['/wait-for-it.sh', 'postgres:5432', '-t', '60', '--', '/entrypoint-uwsgi.sh']
+    environment:
+      <<: *dojo-env
+      DD_DEBUG: "False"
+      DD_ALLOWED_HOSTS: ${DD_ALLOWED_HOSTS:-*}
+      DD_SITE_URL: ${DD_SITE_URL:-http://localhost:8080}
+    env_file:
+      - path: ./dojo/extra.env
+        required: false
+    volumes:
+      - ./dojo/extra_settings:/app/docker/extra_settings
+      - defectdojo_media:/app/media
+
+  celerybeat:
+    image: *dojo-image
+    restart: unless-stopped
+    depends_on:
+      initializer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_started
+      valkey:
+        condition: service_started
+    entrypoint: ['/wait-for-it.sh', 'postgres:5432', '-t', '60', '--', '/entrypoint-celery-beat.sh']
+    environment: *dojo-env
+    env_file:
+      - path: ./dojo/extra.env
+        required: false
+    volumes:
+      - ./dojo/extra_settings:/app/docker/extra_settings
+
+  celeryworker:
+    image: *dojo-image
+    restart: unless-stopped
+    depends_on:
+      initializer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_started
+      valkey:
+        condition: service_started
+    entrypoint: ['/wait-for-it.sh', 'postgres:5432', '-t', '60', '--', '/entrypoint-celery-worker.sh']
+    environment: *dojo-env
+    env_file:
+      - path: ./dojo/extra.env
+        required: false
+    volumes:
+      - ./dojo/extra_settings:/app/docker/extra_settings
+      - defectdojo_media:/app/media
+
+  initializer:
+    image: *dojo-image
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_started
+    entrypoint: ['/wait-for-it.sh', 'postgres:5432', '--', '/entrypoint-initializer.sh']
+    environment:
+      <<: *dojo-env
+      DD_ADMIN_USER: ${DD_ADMIN_USER:-admin}
+      DD_ADMIN_MAIL: ${DD_ADMIN_MAIL:-admin@defectdojo.local}
+      DD_ADMIN_PASSWORD: ${DD_ADMIN_PASSWORD:?run ./setup.sh first}
+      DD_ADMIN_FIRST_NAME: Admin
+      DD_ADMIN_LAST_NAME: User
+      DD_INITIALIZE: "true"
+    volumes:
+      - ./dojo/extra_settings:/app/docker/extra_settings
+
+  postgres:
+    image: ${DD_POSTGRES_IMAGE:?run ./setup.sh first}
+    restart: unless-stopped
+    environment:
+      PGDATA: /var/lib/postgresql/data
+      POSTGRES_DB: defectdojo
+      POSTGRES_USER: defectdojo
+      POSTGRES_PASSWORD: ${DD_DATABASE_PASSWORD:?run ./setup.sh first}
+    volumes:
+      - defectdojo_postgres:/var/lib/postgresql/data
+
+  valkey:
+    image: ${DD_VALKEY_IMAGE:?run ./setup.sh first}
+    restart: unless-stopped
+    volumes:
+      - defectdojo_redis:/data
+
+volumes:
+  defectdojo_postgres: {}
+  defectdojo_media: {}
+  defectdojo_redis: {}
