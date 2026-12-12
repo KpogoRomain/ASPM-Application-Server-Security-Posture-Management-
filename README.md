@@ -1,4 +1,4 @@
-# ASPM: Application Security Posture Management
+# ASPM: Application&Server Security Posture Management
 
 ASPM scans your deployed applications and servers on a schedule, ranks every finding by real-world
 risk (CVSS + EPSS + CISA KEV + business criticality), keeps everything in **DefectDojo**, tracks software
